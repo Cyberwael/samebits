@@ -48,3 +48,8 @@ Each worker signs its claim (task, trace root, text) with its own ECDSA P-256 ke
 - r811: Mac honest vs PC honest, signed -> agree, text verified (9.5 s).
 - r812: claim checked against the wrong pinned key -> "void": nothing accepted, nobody blamed (1.2 s).
 Mock: an attacker overwriting the honest worker's claim and leaves with its own trace -> "void" (before: "agree" on the attacker's text).
+
+## Qwen2.5 0.5B (qwen2 architecture: q/k/v biases, neox RoPE), JS reference (23:05)
+- Honest trace (2 words, 6,164 checkpoints) matches the reference tokens.
+- Referee recomputes 453 elements of every checkpoint kind bit-exactly (biases and neox rotation paths now covered).
+- Cheater (attn_k[12] row 7, one byte; same text) loses at k, pos 0, layer 12, elem 7 in both orders: 1.5-2 ms, 12.2 KB.

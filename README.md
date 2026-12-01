@@ -50,6 +50,14 @@ The full write-up, including how we found the Apple FMA contraction, is in [docs
 
 **Does it still compute the same model?** Yes. Against llama.cpp on the same GGUF, samebits picks the same top token on 39 of 40 positions. The one difference is a near-tie between two candidate tokens (logits 16.683 vs 16.629).
 
+## Catch a cheating AI (h5/)
+
+Because honest runs are bit-identical everywhere, two providers that disagree prove that at least one cheats. [`h5/`](h5/) turns that into a referee:
+
+- Each provider commits to its whole computation: every intermediate vector of every layer, for every token, in one Merkle root, signed with its key.
+- The referee walks both trees to the first differing value and recomputes that single value from proven inputs and one or two proven weight rows. **It holds no model weights and needs no GPU.**
+- Tested between an Apple GPU and an RTX 5070: every cheater was caught at the exact altered value, including cheaters whose altered model wrote exactly the same text as the honest one. Judging took 0.5 to 166 ms. Details in [h5/results_night.md](h5/results_night.md), protocol in [h5/PROTOCOL.md](h5/PROTOCOL.md).
+
 ## Add your GPU
 
 Open the [demo](https://OWNER.github.io/samebits/) and click **Run on my GPU**. When it's done, click **Add my GPU to the results**. That opens a pre-filled issue. A GPU that *doesn't* match is the most interesting result of all: please report it.
@@ -79,7 +87,9 @@ node tools/make_ref.mjs models/qwen2.5-0.5b 24      # pure JavaScript, takes a w
 
 ## Prior art
 
-Deterministic inference is an active field. Thinking Machines showed that most serving nondeterminism comes from batch-size-dependent kernels. Recent papers obtain bit-identical results across NVIDIA GPU generations (ReproFuse), and across NVIDIA GPUs and x86/ARM CPUs using integer-only arithmetic (DetLLM). As far as we know, samebits is the first to show bit-identical LLM inference across GPU vendors (Apple, NVIDIA, Qualcomm) inside the browser, with zero install, plus a crowd-sourced way to check it. If you know of earlier work, please open an issue: we'll gladly cite it.
+The closest work is Gensyn's [Verde and RepOps](https://arxiv.org/abs/2502.19405) (2025): refereed delegation for ML, with operators made bitwise reproducible so a referee can recompute the first disputed operator. RepOps was shown on NVIDIA GPUs in CUDA (FP32). samebits does the same kind of thing across vendors (Apple, NVIDIA, Qualcomm) in the browser, for token-by-token generation.
+
+Deterministic inference is an active field more broadly. Thinking Machines showed that most serving nondeterminism comes from batch-size-dependent kernels. Recent papers obtain bit-identical results across NVIDIA GPU generations (ReproFuse), and across NVIDIA GPUs and x86/ARM CPUs using integer-only arithmetic (DetLLM). As far as we know, samebits is the first to show bit-identical LLM inference across GPU vendors (Apple, NVIDIA, Qualcomm; every intermediate activation checked on Apple and NVIDIA) inside the browser, with zero install, plus a crowd-sourced way to check it. If you know of earlier work, please open an issue: we'll gladly cite it.
 
 ## License
 

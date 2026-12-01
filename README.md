@@ -1,0 +1,86 @@
+# samebits
+
+![Same bits on Apple, NVIDIA, Qualcomm and the JavaScript reference](docs/img/social.png)
+
+**Same model, same prompt, same bits. On every GPU.**
+
+samebits runs a real language model (Qwen2.5 0.5B) in the browser on WebGPU. Every logit it computes is **bit-identical** on Apple, NVIDIA and Qualcomm GPUs, and identical to a reference written in plain JavaScript.
+
+That's not "the same text most of the time" or "close within 1e-5". It's the same 151,936 floats per token, down to the last bit, on a MacBook, an RTX 5070 and an Android phone.
+
+**[▶ Run it on your GPU](https://OWNER.github.io/samebits/)**: one click, nothing to install. Then add your GPU to the results.
+
+| GPU | Browser | Greedy, 24 tokens | Sampled (seed 7), 24 tokens | Greedy tok/s |
+|---|---|---|---|---|
+| Apple GPU (Mac) | Chrome | ✅ 24/24 bit-identical | ✅ 24/24 | 113 |
+| NVIDIA GeForce RTX 5070 | Chrome, Windows | ✅ 24/24 | ✅ 24/24 | 141 |
+| Qualcomm Adreno (Android) | Chrome | ✅ 24/24 | ✅ 24/24 | 25 |
+| SwiftShader (CPU software GPU) | Headless Chrome, Linux | ✅ 24/24 | ✅ 24/24 | — |
+
+*"Bit-identical" means the SHA-256 of every logit vector (first 64 bits shown) equals the reference. Speeds include hashing every logit vector and reading it back to JavaScript, so they understate the engine.*
+
+## Why this matters
+
+Run the same model on two machines today and you get two slightly different answers. Floating-point math depends on operation order, and every GPU, driver and shader compiler picks its own. The differences are tiny, but they compound. In our tests, native llama.cpp on ARM and x86 gave different greedy text after a few hundred characters, and different sampled text from the fifth word.
+
+If the bits are the same everywhere, you get things that otherwise don't work:
+
+- **Verifiable outputs.** Anyone can re-run a generation on their own hardware and check it exactly. No trust, no tolerance threshold.
+- **Replays and lockstep multiplayer.** Games and simulations with AI characters can ship only the inputs and the seed, and every client computes the same thing.
+- **Reproducible evals.** A benchmark run is a hash you can compare, not a number that drifts with the hardware.
+- **Tiny shareable generations.** A prompt, a seed and a model hash are enough to reproduce an output exactly, anywhere.
+
+## How it works
+
+samebits defines the arithmetic itself, operation by operation, in IEEE single precision. It then makes sure no GPU can deviate from it.
+
+1. **An anti-fusion barrier.** Apple's shader compiler fuses `a*b+c` into one fused multiply-add (one rounding instead of two). NVIDIA's, in our tests, doesn't. That alone breaks bit-exactness. Every floating-point result goes through
+   ```wgsl
+   fn h(v: f32) -> f32 { return bitcast<f32>(bitcast<u32>(v) ^ Z[0]); }  // Z[0] == 0, read from a buffer
+   ```
+   The compiler can't prove `Z[0]` is zero, so it can't fuse or reorder across it. At run time it's a no-op.
+2. **Fixed reduction trees.** Every dot product uses 64 lanes with a strided loop, then a fixed binary tree. The order of additions is part of the spec, not left to the driver.
+3. **Our own transcendental functions.** `exp`, `rsqrt` and reciprocal are written out as polynomials and Newton iterations built only from correctly rounded `+ − ×`. Built-in GPU math functions are only accurate to a few ULP, and vary by vendor.
+4. **Exact dequantization.** Q8_0 weights are dequantized as `fround(q × d)`, which is exact.
+5. **Rotary tables from + − × ÷ only.** RoPE tables are computed in double precision with hand-written `exp`/`sin`/`cos` series, then rounded once to f32. No `Math.sin`, whose results differ between JavaScript engines.
+6. **Sampling in JavaScript.** Softmax, the xorshift RNG and the draw run on the CPU with the same arithmetic, so seeded sampling is reproducible too.
+7. **A reference engine.** [`RefEngine`](src/engine.js) implements the same spec in ~150 lines of JavaScript with `Math.fround`. It's slow, but it's the ground truth the GPU is checked against.
+
+The full write-up, including how we found the Apple FMA contraction, is in [docs/how-it-works.md](docs/how-it-works.md).
+
+**Does it still compute the same model?** Yes. Against llama.cpp on the same GGUF, samebits picks the same top token on 39 of 40 positions. The one difference is a near-tie between two candidate tokens (logits 16.683 vs 16.629).
+
+## Add your GPU
+
+Open the [demo](https://OWNER.github.io/samebits/) and click **Run on my GPU**. When it's done, click **Add my GPU to the results**. That opens a pre-filled issue. A GPU that *doesn't* match is the most interesting result of all: please report it.
+
+Still untested: AMD, Intel, Mali, PowerVR, and Apple A-series in Safari. Firefox and Safari in general.
+
+## Run it locally
+
+```sh
+git clone https://github.com/OWNER/samebits && cd samebits
+python3 -m http.server 8000        # then open http://localhost:8000
+```
+
+Rebuild the model files and the reference from a GGUF:
+
+```sh
+pip install gguf numpy
+python3 tools/convert.py qwen2.5-0.5b-instruct-q8_0.gguf models/qwen2.5-0.5b "$(cat models/qwen2.5-0.5b/prompt.json)" <download url>
+node tools/make_ref.mjs models/qwen2.5-0.5b 24      # pure JavaScript, takes a while
+```
+
+## Limitations
+
+- Q8_0 weights only, llama and qwen2 architectures only, batch size 1, 256-token context.
+- Built for exactness first. It is not yet as fast as optimized WebGPU engines, and nothing here is tuned per GPU.
+- "Every GPU" means every GPU tested so far (see the table). The design should hold on any WebGPU implementation with IEEE-conformant f32 `+ − ×` and no flush-to-zero surprises. That's exactly what the crowd-sourced results are for.
+
+## Prior art
+
+Deterministic inference is an active field. Thinking Machines showed that most serving nondeterminism comes from batch-size-dependent kernels. Recent papers obtain bit-identical results across NVIDIA GPU generations (ReproFuse), and across NVIDIA GPUs and x86/ARM CPUs using integer-only arithmetic (DetLLM). As far as we know, samebits is the first to show bit-identical LLM inference across GPU vendors (Apple, NVIDIA, Qualcomm) inside the browser, with zero install, plus a crowd-sourced way to check it. If you know of earlier work, please open an issue: we'll gladly cite it.
+
+## License
+
+Apache-2.0. The model, Qwen2.5 0.5B Instruct, is © the Qwen team, Apache-2.0. The demo downloads it directly from Hugging Face; it isn't redistributed here.

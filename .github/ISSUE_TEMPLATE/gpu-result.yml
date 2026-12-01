@@ -1,0 +1,22 @@
+name: GPU result
+description: Report what the demo produced on your GPU (matching or not).
+title: "GPU result: "
+labels: ["gpu-result"]
+body:
+  - type: input
+    id: gpu
+    attributes: { label: GPU, description: "As shown by the demo (vendor · architecture · description)" }
+    validations: { required: true }
+  - type: input
+    id: device
+    attributes: { label: Device and OS, placeholder: "e.g. MacBook Air M3, macOS 26 / Pixel 9, Android 16" }
+  - type: input
+    id: browser
+    attributes: { label: Browser and version }
+  - type: dropdown
+    id: result
+    attributes: { label: Result, options: ["Bit-identical (48/48)", "Different", "Error / did not run"] }
+    validations: { required: true }
+  - type: textarea
+    id: raw
+    attributes: { label: Raw result, description: "Click 'Copy raw result' in the demo and paste here.", render: json }

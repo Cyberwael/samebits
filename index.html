@@ -1,0 +1,255 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>samebits: the same LLM output, bit for bit, on every GPU</title>
+<meta property="og:title" content="samebits: the same LLM output, bit for bit, on every GPU">
+<meta property="og:description" content="Qwen2.5 0.5B in your browser, bit-identical on Apple, NVIDIA and Qualcomm GPUs. Check yours.">
+<meta property="og:image" content="https://OWNER.github.io/samebits/docs/img/social.png">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%224%22 fill=%22%231d7a46%22/%3E%3C/svg%3E">
+<meta name="description" content="Qwen2.5 0.5B running in your browser on WebGPU, producing bit-identical logits on Apple, NVIDIA and Qualcomm GPUs. Run it and check your GPU.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf4,#0c1a22);--panel:light-dark(#eaf3ef,#132a35);--ink:light-dark(#13242e,#e8f1f4);--soft:light-dark(#53636b,#9db1ba);--acc:#d6127e;--ok:light-dark(#1d7a46,#5fd08f);--bad:#d6127e;--line:light-dark(#d6dccb,#24414e);--empty:light-dark(#dfe5da,#1d3540)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.wrap{max-width:1080px;margin:0 auto;padding:clamp(20px,4vw,48px) max(5vw,16px)}
+h1{font-size:clamp(30px,5vw,52px);line-height:1.04;margin:0 0 14px;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:21px;margin:36px 0 8px}
+.lead{font-size:clamp(17px,2vw,19px);color:var(--soft);max-width:68ch;margin:0}
+.lead b{color:var(--ink)}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+.machine{background:var(--panel);border-radius:14px;padding:14px 18px;display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:6px 22px;margin-top:22px;font-size:14px}
+.machine b{display:block;font-size:12px;color:var(--soft);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:20px}
+button,.btn{font:600 16px system-ui,sans-serif;min-height:46px;padding:0 22px;border-radius:999px;border:0;background:var(--acc);color:#fff;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center}
+button.alt,.btn.alt{background:transparent;color:var(--ink);border:2px solid var(--line)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,.btn:focus-visible{outline:3px solid var(--ok);outline-offset:3px}
+#status{color:var(--soft);font-size:15px}
+.file{font-size:14px;color:var(--soft)}
+.verdict{margin-top:24px;border-radius:16px;padding:20px 22px;background:var(--panel);display:none}
+.verdict.show{display:block}
+.verdict .big{font-size:clamp(22px,3.2vw,32px);font-weight:800;line-height:1.15}
+.verdict.ok .big{color:var(--ok)}.verdict.bad .big{color:var(--bad)}
+.grid{display:flex;flex-wrap:wrap;gap:4px;margin:14px 0 6px}
+.grid i{width:18px;height:18px;border-radius:4px;background:var(--empty)}
+.grid i.ok{background:var(--ok)}.grid i.bad{background:var(--bad)}
+.runs{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:8px}
+.run{border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.run h3{margin:0;font-size:16px}.run .sub{font-size:13px;color:var(--soft)}
+.run .text{font-size:15px;margin-top:8px;white-space:pre-wrap;min-height:3em}
+.run .stats{font-size:13px;color:var(--soft);margin-top:6px}
+table{width:100%;border-collapse:collapse;font-size:15px}
+th,td{text-align:left;padding:10px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--soft);text-transform:uppercase;letter-spacing:.04em}
+td.n{text-align:right;white-space:nowrap}
+.yes{color:var(--ok);font-weight:700}
+pre{background:var(--panel);padding:14px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.note{font-size:14px;color:var(--soft);max-width:72ch}
+a{color:inherit}
+footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-top:40px;padding-top:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Same model, same prompt, same bits. On every GPU.</h1>
+  <p class="lead">Run a real language model, <b>Qwen2.5 0.5B</b>, on your graphics card, right in this tab. For every word it writes, your GPU computes <b>151,936 probabilities</b>. This page checks each of them, bit for bit, against a reference computed in plain JavaScript. On Apple, NVIDIA and Qualcomm GPUs, they are all identical.</p>
+  <div class="machine"><div><b>Your GPU</b><span id="gpu">detecting…</span></div><div><b>Browser</b><span id="ua">…</span></div><div><b>Model</b><span>Qwen2.5 0.5B Instruct, Q8_0</span></div></div>
+  <div class="controls">
+    <button id="go" disabled>Run on my GPU</button>
+    <span id="status">Downloads 676 MB from Hugging Face the first time. Then it's cached.</span>
+  </div>
+  <div class="controls file"><label for="file">Already have the file? </label><input id="file" type="file" accept=".gguf"></div>
+</header>
+
+<section id="verdict" class="verdict" aria-live="polite">
+  <div class="big" id="vbig"></div>
+  <div class="grid" id="grid" aria-hidden="true"></div>
+  <div class="note" id="vsub"></div>
+  <div class="controls" id="share" hidden>
+    <a class="btn" id="issue" target="_blank" rel="noopener">Add my GPU to the results</a>
+    <a class="btn alt" id="post" target="_blank" rel="noopener">Post my result</a>
+    <button class="alt" id="copy">Copy raw result</button>
+  </div>
+</section>
+
+<section>
+  <h2>What your GPU wrote</h2>
+  <p class="note">Prompt: <span class="mono" id="prompt">…</span></p>
+  <div class="runs">
+    <div class="run"><h3>Greedy</h3><div class="sub">always the most likely word</div><div class="text" id="t-greedy"></div><div class="stats" id="s-greedy"></div></div>
+    <div class="run"><h3>Sampled, seed 7</h3><div class="sub">random draws, fixed seed</div><div class="text" id="t-sampled"></div><div class="stats" id="s-sampled"></div></div>
+  </div>
+</section>
+
+<section>
+  <h2>Already verified</h2>
+  <table>
+    <thead><tr><th>GPU</th><th>Browser</th><th>Result</th><th class="n">Greedy tok/s</th></tr></thead>
+    <tbody>
+      <tr><td>Apple GPU (Mac)</td><td>Chrome</td><td class="yes">48 / 48 identical</td><td class="n">113</td></tr>
+      <tr><td>NVIDIA GeForce RTX 5070</td><td>Chrome, Windows</td><td class="yes">48 / 48 identical</td><td class="n">141</td></tr>
+      <tr><td>Qualcomm Adreno (Android phone)</td><td>Chrome</td><td class="yes">48 / 48 identical</td><td class="n">25</td></tr>
+      <tr><td>SwiftShader (software)</td><td>Headless Chrome, Linux</td><td class="yes">48 / 48 identical</td><td class="n">—</td></tr>
+    </tbody>
+  </table>
+  <p class="note">Speeds include checking every word and reading all probabilities back to the page, so they understate the engine. Your GPU not here yet? Run it and add it.</p>
+</section>
+
+<section>
+  <h2>Why this is hard</h2>
+  <p class="note">Floating-point math depends on the order of operations, and every GPU and driver picks its own. Apple's shader compiler, for example, silently fuses <span class="mono">a*b+c</span> into one instruction with a single rounding. So the same model usually gives slightly different numbers on different hardware, and after a few dozen words, different text. samebits fixes the arithmetic itself: an anti-fusion barrier after every operation, fixed reduction trees, its own <span class="mono">exp</span>, <span class="mono">rsqrt</span> and reciprocal, rotation tables built from + − × ÷ only, and sampling in JavaScript. <a href="https://github.com/" id="repolink">Read how it works</a>.</p>
+</section>
+
+<footer>samebits, Apache-2.0. Model: Qwen2.5 0.5B Instruct by the Qwen team, Apache-2.0, downloaded directly from Hugging Face. Everything runs locally; nothing is uploaded.</footer>
+</div>
+
+<script type="module">
+import { loadModel, detok, sample, hashF32, xorshift } from './src/engine.js';
+import { GpuEngine } from './src/gpu.js';
+const MODEL_DIR = './models/qwen2.5-0.5b', CACHE_NAME = 'samebits-qwen2.5-0.5b-v1.bin';
+const $ = (id) => document.getElementById(id);
+const qs = new URLSearchParams(location.search), NMAX = +(qs.get('n') || 999);
+const fmt = (n) => n.toLocaleString('en-US');
+// The page knows its own repo when served from GitHub Pages (owner.github.io/repo/).
+const REPO = qs.get('repo') || (location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/')[1] || '') : '');
+if (REPO) $('repolink').href = `https://github.com/${REPO}#how-it-works`;
+$('ua').textContent = (navigator.userAgent.match(/(Firefox|Edg|Chrome|Safari)\/[\d.]+/) || [navigator.userAgent])[0];
+let adapter = null, gpuInfo = 'unknown', file = null, meta = null, REF = null;
+const setStatus = (m) => { $('status').textContent = m; };
+
+(async () => {
+  try {
+    [meta, REF] = await Promise.all([fetch(MODEL_DIR + '/model.json').then((r) => r.json()), fetch(MODEL_DIR + '/ref.json').then((r) => r.json())]);
+    $('prompt').textContent = JSON.stringify(detok(meta.vocab, meta.prompt));
+  } catch (e) { setStatus('Could not load model metadata: ' + e.message); return; }
+  if (!navigator.gpu) { $('gpu').textContent = 'WebGPU not available in this browser'; setStatus('Try a recent Chrome or Edge, or Safari 26+.'); return; }
+  adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) { $('gpu').textContent = 'no WebGPU adapter'; return; }
+  const i = adapter.info || {}; gpuInfo = [i.vendor, i.architecture, i.description].filter(Boolean).join(' · ') || 'WebGPU adapter';
+  $('gpu').textContent = gpuInfo; $('go').disabled = false;
+  if (await readCache(true)) setStatus('Model already cached on this device. Ready.');
+})();
+
+$('file').addEventListener('change', () => { file = $('file').files[0] || null; if (file) setStatus(`Using ${file.name} (${(file.size / 1e6).toFixed(0)} MB).`); });
+
+// ---------- weights: from the cache, a local file, or streamed from Hugging Face ----------
+async function readCache(probeOnly) {
+  try {
+    const root = await navigator.storage.getDirectory(); const fh = await root.getFileHandle(CACHE_NAME);
+    const f = await fh.getFile(); if (f.size !== meta.compact_size) return null;
+    return probeOnly ? true : new Uint8Array(await f.arrayBuffer());
+  } catch { return null; }
+}
+async function writeCache(bytes) {
+  try {
+    const est = await navigator.storage.estimate?.(); if (est && est.quota - est.usage < bytes.length * 1.1) return;
+    const root = await navigator.storage.getDirectory(); const fh = await root.getFileHandle(CACHE_NAME, { create: true });
+    const w = await fh.createWritable(); await w.write(bytes); await w.close();
+  } catch { /* caching is optional */ }
+}
+function makeCopier(out) {
+  // Copies the bytes of each tensor from the GGUF stream (at file offset `src`) into the compact buffer.
+  const T = [...meta.tensors].sort((a, b) => a.src - b.src); let k = 0;
+  return (chunk, pos) => {
+    const end = pos + chunk.length;
+    while (k < T.length && T[k].src + T[k].nbytes <= pos) k++;
+    for (let j = k; j < T.length && T[j].src < end; j++) {
+      const t = T[j], a = Math.max(pos, t.src), b = Math.min(end, t.src + t.nbytes);
+      if (b > a) out.set(chunk.subarray(a - pos, b - pos), t.offset + (a - t.src));
+    }
+  };
+}
+async function readFile() {
+  if (file.size !== meta.file.size) throw new Error(`wrong file: ${fmt(file.size)} bytes, expected ${fmt(meta.file.size)} (${meta.file.name})`);
+  const out = new Uint8Array(meta.compact_size); let done = 0;
+  for (const t of meta.tensors) {
+    out.set(new Uint8Array(await file.slice(t.src, t.src + t.nbytes).arrayBuffer()), t.offset); done += t.nbytes;
+    setStatus(`Reading the file: ${(done / 1e6).toFixed(0)} / ${(meta.compact_size / 1e6).toFixed(0)} MB`);
+  }
+  return out;
+}
+async function download() {
+  const r = await fetch(meta.file.url); if (!r.ok || !r.body) throw new Error('download failed: HTTP ' + r.status);
+  const total = +r.headers.get('content-length') || meta.file.size, out = new Uint8Array(meta.compact_size), copy = makeCopier(out);
+  const rd = r.body.getReader(); let pos = 0, last = 0;
+  for (;;) {
+    const { done, value } = await rd.read(); if (done) break;
+    copy(value, pos); pos += value.length;
+    if (performance.now() - last > 200) { last = performance.now(); setStatus(`Downloading from Hugging Face: ${(pos / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB`); }
+  }
+  if (pos !== meta.file.size) throw new Error(`download incomplete: ${fmt(pos)} of ${fmt(meta.file.size)} bytes`);
+  return out;
+}
+async function getWeights() {
+  if (file) return readFile();
+  const c = await readCache(false); if (c) return c;
+  const b = await download(); setStatus('Caching the model on this device…'); await writeCache(b); return b;
+}
+
+// ---------- run ----------
+const results = [];
+function cells() { $('grid').innerHTML = ['greedy', 'sampled'].map((n) => REF[n].hashes.slice(0, NMAX).map((_, i) => `<i id="c-${n}-${i}"></i>`).join('')).join(''); }
+function verdict(final) {
+  const total = results.reduce((s, r) => s + r.total, 0), same = results.reduce((s, r) => s + r.same, 0);
+  const v = $('verdict'); v.classList.add('show');
+  if (!final) { v.className = 'verdict show'; $('vbig').textContent = `Checking… ${same} / ${total} words identical so far`; return; }
+  const ok = same === total; v.className = 'verdict show ' + (ok ? 'ok' : 'bad');
+  $('vbig').textContent = ok ? `Bit-identical. ${fmt(same * meta.cfg.n_vocab)} of ${fmt(total * meta.cfg.n_vocab)} numbers match.` : `Different: ${same} of ${total} words match the reference.`;
+  $('vsub').textContent = ok ? 'Your GPU computed exactly the same probabilities, to the last bit, as the JavaScript reference, the Apple and NVIDIA GPUs and the Android phone above.' : 'Your GPU diverges from the reference. That is exactly the kind of result we want to hear about: please add it.';
+  const raw = { gpu: gpuInfo, ua: navigator.userAgent, model: 'qwen2.5-0.5b-q8_0', results: results.map((r) => ({ mode: r.name, same: r.same, total: r.total, first_diff: r.first, tok_s: r.tps, h0: r.h0 })) };
+  $('copy').onclick = async () => { try { await navigator.clipboard.writeText(JSON.stringify(raw)); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Copy failed'; } };
+  const short = ok ? `bit-identical (${same}/${total})` : `DIFFERENT (${same}/${total})`;
+  if (REPO) {
+    const body = `**GPU:** ${gpuInfo}\n**Browser:** ${navigator.userAgent}\n**Result:** ${short}\n**Greedy tok/s:** ${results[0]?.tps}\n\n\`\`\`json\n${JSON.stringify(raw)}\n\`\`\``;
+    $('issue').href = `https://github.com/${REPO}/issues/new?labels=gpu-result&title=${encodeURIComponent('GPU result: ' + gpuInfo + ' — ' + short)}&body=${encodeURIComponent(body)}`;
+  } else $('issue').hidden = true;
+  const page = location.origin + location.pathname;
+  $('post').href = `https://x.com/intent/post?text=${encodeURIComponent(`My GPU (${gpuInfo}) just ran Qwen2.5 0.5B in the browser and produced ${ok ? 'the exact same bits as Apple, NVIDIA and Qualcomm GPUs' : 'DIFFERENT bits from the reference'}. Try yours:`)}&url=${encodeURIComponent(page)}`;
+  $('share').hidden = false;
+}
+$('go').addEventListener('click', async () => {
+  $('go').disabled = true; $('file').disabled = true; results.length = 0; cells(); verdict(false);
+  try {
+    let bytes = await getWeights();
+    setStatus('Preparing the model…'); await new Promise((r) => setTimeout(r, 20));
+    const model = loadModel(meta, bytes); bytes = null;
+    const lim = adapter.limits;
+    const device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 256 * 1024 * 1024), maxBufferSize: Math.min(lim.maxBufferSize, 512 * 1024 * 1024) } });
+    const eng = await GpuEngine.create(device, model, 256, setStatus);
+    const embGroup = model.T[meta.cfg.emb_tensor].group;
+    for (const g of Object.keys(model.groups)) if (g !== embGroup) model.groups[g] = null; // these weights now live on the GPU
+    const PROMPT = meta.prompt;
+    for (const name of ['greedy', 'sampled']) {
+      const ref = REF[name], temp = name === 'greedy' ? 0 : 1, total = Math.min(NMAX, ref.hashes.length);
+      setStatus('Reading the prompt…');
+      for (let i = 0; i < PROMPT.length - 1; i++) await eng.forward(PROMPT[i], i, false);
+      let logits = await eng.forward(PROMPT[PROMPT.length - 1], PROMPT.length - 1, true);
+      const rnd = xorshift(7), toks = []; let pos = PROMPT.length, same = 0, first = -1, h0 = '';
+      const r = { name, same: 0, total, first: -1, tps: '', h0: '' }; results.push(r);
+      const t0 = performance.now();
+      for (let i = 0; i < total; i++) {
+        const hh = (await hashF32(logits)).slice(0, 16); if (i === 0) h0 = hh;
+        const ok = hh === ref.hashes[i]; if (ok) same++; else if (first < 0) first = i;
+        $(`c-${name}-${i}`).className = ok ? 'ok' : 'bad';
+        const t = sample(logits, temp, rnd); toks.push(t);
+        $('t-' + name).textContent = detok(meta.vocab, toks);
+        Object.assign(r, { same, first, h0 }); verdict(false);
+        setStatus(`${name === 'greedy' ? 'Greedy' : 'Sampled'}: word ${i + 1} of ${total}`);
+        if (t === meta.cfg.eos || i === total - 1) break;
+        logits = await eng.forward(t, pos++, true);
+      }
+      r.tps = (toks.length / (performance.now() - t0) * 1000).toFixed(1);
+      $('s-' + name).textContent = `${same} / ${total} words bit-identical · ${r.tps} tok/s`;
+    }
+    verdict(true); setStatus('Done.');
+    window.__samebits = { results };
+  } catch (e) { setStatus('Error: ' + (e && e.message || e)); console.error(e); window.__samebits = { error: String(e && e.message || e) }; }
+  $('go').disabled = false; $('file').disabled = false;
+});
+</script>
+</body>
+</html>

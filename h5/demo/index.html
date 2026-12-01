@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Catch a cheating AI</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf4,#0c1a22);--panel:light-dark(#eaf3ef,#132a35);--ink:light-dark(#13242e,#e8f1f4);--soft:light-dark(#53636b,#9db1ba);--ok:light-dark(#1d7a46,#5fd08f);--bad:#d6127e;--line:light-dark(#d6dccb,#24414e)}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.wrap{max-width:1080px;margin:0 auto;padding:clamp(20px,4vw,48px) max(5vw,16px)}
+h1{font-size:clamp(30px,5vw,50px);line-height:1.04;margin:0 0 14px;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:20px;margin:30px 0 8px}
+.lead{font-size:clamp(17px,2vw,19px);color:var(--soft);max-width:70ch;margin:0}
+.lead b{color:var(--ink)}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:18px}
+button{font:600 16px system-ui,sans-serif;min-height:46px;padding:0 22px;border-radius:999px;border:0;background:var(--bad);color:#fff;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,select:focus-visible{outline:3px solid var(--ok);outline-offset:3px}
+select{font:15px system-ui,sans-serif;min-height:44px;padding:0 10px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);max-width:100%}
+#status{color:var(--soft);font-size:15px}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:16px;margin-top:10px}
+.card{border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.card h3{margin:0 0 2px;font-size:16px}.card .sub{font-size:13px;color:var(--soft)}
+.text{font-size:15px;margin-top:8px;white-space:pre-wrap;min-height:2.5em}
+.root{font-size:12.5px;color:var(--soft);margin-top:6px;overflow-wrap:anywhere}
+.verdict{margin-top:22px;border-radius:16px;padding:18px 20px;background:var(--panel);display:none}
+.verdict.show{display:block}
+.verdict .big{font-size:clamp(21px,3vw,30px);font-weight:800;line-height:1.15;color:var(--bad)}
+.verdict.ok .big{color:var(--ok)}
+ol.steps{margin:12px 0 0;padding-left:22px;font-size:15px}
+ol.steps li{margin:4px 0}
+.facts{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px 18px;margin-top:14px;font-size:14px}
+.facts b{display:block;font-size:12px;color:var(--soft);text-transform:uppercase;letter-spacing:.04em}
+.note{font-size:14px;color:var(--soft);max-width:72ch}
+footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-top:40px;padding-top:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>Catch a cheating AI with a referee that doesn't have the model.</h1>
+  <p class="lead">Two AI servers run the same model on your GPU. One of them cheats: it secretly uses a slightly altered model, and <b>writes exactly the same text</b>. A referee that owns <b>no model weights at all</b>, only a 32-byte fingerprint of the model, finds the cheater by recomputing <b>a single number</b>.</p>
+  <div class="controls">
+    <label for="cheat" class="note">The cheat:</label>
+    <select id="cheat">
+      <option value="ffn">Flip one byte in layer 9's feed-forward weights</option>
+      <option value="q">Flip one byte in layer 0's attention weights</option>
+      <option value="norm">Nudge one normalisation weight by a hair</option>
+      <option value="seed">Draw with a different random seed</option>
+    </select>
+    <button id="go" disabled>Run the trial</button>
+    <span id="status">Loading…</span>
+  </div>
+</header>
+
+<section>
+  <h2>The two servers</h2>
+  <div class="grid">
+    <div class="card"><h3>Server A</h3><div class="sub" id="subA">runs the real model</div><div class="text" id="tA"></div><div class="root mono" id="rA"></div></div>
+    <div class="card"><h3>Server B</h3><div class="sub" id="subB">cheats</div><div class="text" id="tB"></div><div class="root mono" id="rB"></div></div>
+  </div>
+  <p class="note">Each server commits to its whole computation: every intermediate vector of every layer, for every word, hashed into one Merkle root. Same model, same prompt, same seed should give the same root, bit for bit, on any GPU.</p>
+</section>
+
+<section id="verdict" class="verdict" aria-live="polite">
+  <div class="big" id="vbig"></div>
+  <ol class="steps" id="steps"></ol>
+  <div class="facts" id="facts"></div>
+</section>
+
+<section>
+  <h2>Why this works</h2>
+  <p class="note">The engine fixes the arithmetic of every operation, so honest computations are bit-identical on Apple, NVIDIA, Qualcomm and a plain JavaScript reference. Two honest servers never disagree. When two servers do disagree, the referee walks down both Merkle trees to the first intermediate number where they differ. Everything before that number is agreed, so the referee recomputes just that one number from agreed inputs and from the one or two weight rows it needs, each proven against the model fingerprint. Whoever claimed a different value lied.</p>
+</section>
+<footer>Model: SmolLM2 135M Instruct (Q8_0), run on your GPU with WebGPU. Nothing leaves this page.</footer>
+</div>
+
+<script type="module">
+import { loadModel, sample, xorshift, detok } from './engine.js';
+import { GpuTraceEngine } from './gpu_trace.js';
+import { layout, tokVec, vecTok } from './trace.js';
+import { commitModel, Prover } from './commit.js';
+import { Referee } from './referee.js';
+import { hex } from './merkle.js';
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const KIND = { x0: 'token embedding', h: 'attention input norm', q: 'attention query', k: 'attention key', v: 'attention value', att: 'attention output', xm: 'residual after attention', h2: 'feed-forward input norm', g: 'feed-forward gate', u: 'feed-forward up projection', a: 'feed-forward activation', xo: 'feed-forward output', hf: 'final norm', logits: 'next-word score', tok: 'chosen word' };
+const CHEATS = {
+  ffn: { tensor: 'blk.9.ffn_down.weight', row: 40, byte: 2, label: 'one byte changed in layer 9' },
+  q: { tensor: 'blk.0.attn_q.weight', row: 5, byte: 10, label: 'one byte changed in layer 0' },
+  norm: { tensor: 'blk.15.ffn_norm.weight', row: 0, byte: 28, label: 'one norm weight nudged' },
+  seed: { seed: 43, label: 'different random seed' },
+};
+let meta, bytes, device, mc, publicMeta;
+const N = +(new URLSearchParams(location.search).get('n') || 8), TEMP = 1, SEED = 42;
+
+async function boot() {
+  if (!navigator.gpu) { $('status').textContent = 'WebGPU is not available in this browser.'; return; }
+  const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!adapter) { $('status').textContent = 'No WebGPU adapter.'; return; }
+  const lim = adapter.limits;
+  device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 256 * 1024 * 1024), maxBufferSize: Math.min(lim.maxBufferSize, 512 * 1024 * 1024) } });
+  meta = await (await fetch('./model.json')).json();
+  const TOTAL = 143025408; bytes = new Uint8Array(TOTAL); let got = 0;
+  for (let i = 0; i < 7; i++) {
+    const t = (await (await fetch(`./model/w${i}.txt`)).text()).trim();
+    const b = Uint8Array.fromBase64 ? Uint8Array.fromBase64(t) : Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
+    bytes.set(b, got); got += b.length; $('status').textContent = `Loading the model: ${(got / 1e6).toFixed(0)} / 143 MB`;
+  }
+  $('status').textContent = 'Fingerprinting the model…'; await new Promise((r) => setTimeout(r, 20));
+  mc = commitModel(meta, bytes); publicMeta = { cfg: meta.cfg, tensors: meta.tensors };
+  const i = adapter.info || {};
+  $('status').textContent = `Ready on ${[i.vendor, i.architecture].filter(Boolean).join(' ') || 'your GPU'}. Model fingerprint ${hex(mc.tree.root).slice(0, 16)}…`;
+  $('go').disabled = false;
+}
+const engines = {};
+async function serve(name, cheat) {
+  const key = cheat ? JSON.stringify(cheat) : 'honest';
+  if (!engines[key]) {
+    let b = bytes;
+    if (cheat && cheat.tensor) { b = bytes.slice(); const t = meta.tensors.find((x) => x.name === cheat.tensor); b[t.offset + (t.type === 'Q8_0' ? cheat.row * (t.cols / 32) * 34 + cheat.byte : cheat.byte)] ^= 1; }
+    const model = loadModel(meta, b); engines[key] = { model, eng: await GpuTraceEngine.create(device, model, 256) };
+  }
+  const { model, eng } = engines[key], L = layout(model.cfg), trace = [], prompt = meta.prompt;
+  const rec = (v, pos, kind, layer) => { trace.push(new Float32Array(v)); return v; };
+  const rnd = xorshift(cheat && cheat.seed ? cheat.seed : SEED), out = []; let tok = prompt[0];
+  for (let pos = 0; ; pos++) {
+    const logits = await eng.forwardTrace(tok, pos, rec);
+    const gen = pos >= prompt.length - 1;
+    let next = gen ? sample(logits, TEMP, rnd) : prompt[pos + 1];
+    next = vecTok(rec(tokVec(next), pos, 'tok', 0)); if (gen) out.push(next);
+    if (gen && out.length >= N) break; tok = next;
+  }
+  // A cheating server still serves the real weights to the referee: it cannot forge their proofs.
+  return new Prover(name, meta, bytes, mc, { prompt, temp: TEMP, seed: SEED, n: N, tokens: out }, trace);
+}
+$('go').addEventListener('click', async () => {
+  $('go').disabled = true; $('verdict').className = 'verdict';
+  try {
+    const cheat = CHEATS[$('cheat').value];
+    $('subB').textContent = 'cheats: ' + cheat.label;
+    $('status').textContent = 'Server A is generating…'; const A = await serve('Server A', null);
+    $('tA').textContent = detok(meta.vocab, A.claim.tokens); $('rA').textContent = 'commitment ' + hex(A.claim.traceRoot);
+    $('status').textContent = 'Server B is generating…'; const B = await serve('Server B', { ...cheat });
+    $('tB').textContent = detok(meta.vocab, B.claim.tokens); $('rB').textContent = 'commitment ' + hex(B.claim.traceRoot);
+    $('status').textContent = 'The referee is judging…'; await new Promise((r) => setTimeout(r, 30));
+    const ref = new Referee(publicMeta, mc.tree.root), r = ref.arbitrate(A, B, { prompt: meta.prompt, temp: TEMP, seed: SEED, n: N });
+    const same = A.claim.tokens.join() === B.claim.tokens.join(), L = layout(meta.cfg), P = meta.prompt.length;
+    const steps = [same ? 'Both servers wrote <b>exactly the same text</b>, but their commitments differ.' : 'The servers wrote different texts, and their commitments differ.'];
+    if (r.at && r.at.kind) {
+      const where = r.at.kind === 'tok' || r.at.kind === 'logits' || r.at.kind === 'x0' || r.at.kind === 'hf' ? '' : `, layer ${r.at.layer}`;
+      const word = r.at.pos < P ? `while reading prompt token ${r.at.pos + 1}` : `while writing word ${r.at.pos - P + 2}`;
+      steps.push(`Walking down both Merkle trees, the referee found the first number where they disagree: checkpoint ${r.at.g + 1} of ${A.claim.nCheckpoints}, the <b>${esc(KIND[r.at.kind])}</b>${where}, element ${r.at.e}, ${word}.`);
+      steps.push(`It recomputed that one number from agreed inputs and proven weight rows: <span class="mono">${r.at.expected}</span>.`);
+      steps.push(`Server A claimed <span class="mono">${r.at.claimedA}</span>, Server B claimed <span class="mono">${r.at.claimedB}</span>.`);
+    } else steps.push(esc(r.why || ''));
+    $('steps').innerHTML = steps.map((s) => `<li>${s}</li>`).join('');
+    $('vbig').textContent = r.result === 'agree' ? 'Both servers are honest.' : `${r.loser} cheated.`;
+    $('facts').innerHTML = [['Referee weights', '0 bytes stored'], ['Data it received', `${(r.stats.bytes / 1024).toFixed(1)} KB`], ['Questions it asked', r.stats.queries], ['Time to judge', `${r.ms} ms`]].map(([k, v]) => `<div><b>${k}</b>${esc(v)}</div>`).join('');
+    $('verdict').className = 'verdict show' + (r.result === 'agree' ? ' ok' : '');
+    $('status').textContent = 'Done. Try another cheat.';
+    window.__demo = r;
+  } catch (e) { $('status').textContent = 'Error: ' + (e && e.message || e); console.error(e); }
+  $('go').disabled = false;
+});
+boot().catch((e) => { $('status').textContent = 'Error: ' + e.message; });
+</script>
+</body>
+</html>

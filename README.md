@@ -19,6 +19,19 @@ That's not "the same text most of the time" or "close within 1e-5". It's the sam
 
 *"Bit-identical" means the SHA-256 of every logit vector (first 64 bits shown) equals the reference. Speeds include hashing every logit vector and reading it back to JavaScript, so they understate the engine.*
 
+## New: one model, split across your devices
+
+**[▶ Open it on two devices](https://OWNER.github.io/samebits/together.html)** (a laptop and a phone, two PCs, or just two tabs).
+
+Each device runs a slice of the layers on its own GPU and hands its hidden state (576 floats, 2.3 KB) to the next device over a direct WebRTC link. Each device downloads only the weights of its own layers from Hugging Face. The words that come out are checked against the single-machine reference, and they match **bit for bit**, because a layer computed on one GPU gives exactly the same floats as on any other.
+
+| Split | Devices | Result |
+|---|---|---|
+| layers 1–15 / 16–30 | Apple GPU (Chrome tab) + Apple GPU (second browser app), via a shared store | ✅ 24/24 tokens and logits identical to one machine |
+| layers 1–15 / 16–30 | two browsers, SwiftShader, real WebRTC | ✅ 8/8 identical, 87 MB downloaded per device instead of 145 MB |
+
+Normally, splitting a model across different hardware gives you a third, slightly different answer. Here the hand-off is invisible, and anyone can check it.
+
 ## Why this matters
 
 Run the same model on two machines today and you get two slightly different answers. Floating-point math depends on operation order, and every GPU, driver and shader compiler picks its own. The differences are tiny, but they compound. In our tests, native llama.cpp on ARM and x86 gave different greedy text after a few hundred characters, and different sampled text from the fifth word.

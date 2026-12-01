@@ -10,12 +10,12 @@ That's not "the same text most of the time" or "close within 1e-5". It's the sam
 
 **[▶ Run it on your GPU](https://OWNER.github.io/samebits/)**: one click, nothing to install. Then add your GPU to the results.
 
-| GPU | Browser | Greedy, 24 tokens | Sampled (seed 7), 24 tokens | Greedy tok/s |
+| GPU | Platform | Greedy, 24 tokens | Sampled (seed 7), 24 tokens | Greedy tok/s |
 |---|---|---|---|---|
-| Apple GPU (Mac) | Chrome | ✅ 24/24 bit-identical | ✅ 24/24 | 113 |
-| NVIDIA GeForce RTX 5070 | Chrome, Windows | ✅ 24/24 | ✅ 24/24 | 141 |
-| Qualcomm Adreno (Android) | Chrome | ✅ 24/24 | ✅ 24/24 | 25 |
-| SwiftShader (CPU software GPU) | Headless Chrome, Linux | ✅ 24/24 | ✅ 24/24 | — |
+| Apple GPU (Mac) | macOS | ✅ 24/24 bit-identical | ✅ 24/24 | 113 |
+| NVIDIA GeForce RTX 5070 | Windows | ✅ 24/24 | ✅ 24/24 | 141 |
+| Qualcomm Adreno (Android) | Android | ✅ 24/24 | ✅ 24/24 | 25 |
+| SwiftShader (CPU software GPU) | Linux, headless Chrome | ✅ 24/24 | ✅ 24/24 | — |
 
 *"Bit-identical" means the SHA-256 of every logit vector (first 64 bits shown) equals the reference. Speeds include hashing every logit vector and reading it back to JavaScript, so they understate the engine.*
 

@@ -36,3 +36,15 @@ Known limitation (C3): the shared store used tonight has no per-writer authentic
 ## Longer run (21:57): 32 words, temp 0.8, seed 2026
 Trace root 140bb926… over 18,036 checkpoints: identical on Apple GPU, NVIDIA RTX 5070 and JS reference. Cheater (attn_output[20] row 100, one byte) writes the same 32 words.
 ## Single-tab demo flow (jobs/demo_check.js = public demo logic) on both GPUs: 4/4 cheats caught on Apple and on NVIDIA; judging 1.5-166 ms, 13-202 KB received, referee holds no weights.
+
+## Chrome workers (22:08): 32 words, temp 0.8, seed 2026
+Mac Chrome (apple-metal-3-nius) and PC Chrome (nvidia-blackwell-axr7) both give root 140bb926… (18,036 checkpoints). Hashing in Chrome 2-3 s (vs 7-19 s in other Chromium-based apps).
+- Referee on Mac, no weights: PC cheater (attn_output[20] row 100, same 32 words) loses at xm, pos 1, layer 20, elem 100; judging 4.5 ms; 41 s total; 1.1 MB received.
+- Referee on PC: Mac honest vs PC honest -> agree, 32-word text verified; 45 s total.
+
+## Signed claims (22:18) on Chrome workers
+Each worker signs its claim (task, trace root, text) with its own ECDSA P-256 key; the requester pins the public keys.
+- r810: Mac honest vs PC cheater (attn_q[0]), both signed -> cheater loses at q, pos 0, l 0, e 5 (2.3 ms; 14 s).
+- r811: Mac honest vs PC honest, signed -> agree, text verified (9.5 s).
+- r812: claim checked against the wrong pinned key -> "void": nothing accepted, nobody blamed (1.2 s).
+Mock: an attacker overwriting the honest worker's claim and leaves with its own trace -> "void" (before: "agree" on the attacker's text).

@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>samebits together: one AI model, split across your devices, same bits</title>
+<meta property="og:title" content="One AI model, split across your devices. Same bits as one machine.">
+<meta property="og:description" content="Open this page on your laptop and your phone. Each runs half of a language model on its GPU, in the browser. The result matches a single machine, bit for bit.">
+<meta name="description" content="Split a language model across several devices in the browser (WebGPU + WebRTC). The output is bit-identical to a single machine.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect width=%2216%22 height=%2216%22 rx=%224%22 fill=%22%231d7a46%22/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf4,#0c1a22);--panel:light-dark(#eaf3ef,#132a35);--ink:light-dark(#13242e,#e8f1f4);--soft:light-dark(#53636b,#9db1ba);--acc:#d6127e;--ok:light-dark(#1d7a46,#5fd08f);--bad:#d6127e;--line:light-dark(#d6dccb,#24414e);--empty:light-dark(#dfe5da,#1d3540);
+--c0:#2f7fd8;--c1:#e0861a;--c2:#8a4fd6;--c3:#14a39a;--c4:#c23b3b;--c5:#6b8e23}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 ui-sans-serif,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+.wrap{max-width:1080px;margin:0 auto;padding:clamp(20px,4vw,48px) max(5vw,16px)}
+h1{font-size:clamp(30px,5vw,52px);line-height:1.04;margin:0 0 14px;letter-spacing:-.02em;text-wrap:balance}
+h2{font-size:21px;margin:36px 0 8px}
+.lead{font-size:clamp(17px,2vw,19px);color:var(--soft);max-width:68ch;margin:0}
+.lead b{color:var(--ink)}
+.mono{font-family:ui-monospace,"SF Mono",Menlo,Consolas,monospace}
+button,.btn{font:600 16px system-ui,sans-serif;min-height:46px;padding:0 22px;border-radius:999px;border:0;background:var(--acc);color:#fff;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;gap:8px}
+button.alt,.btn.alt{background:transparent;color:var(--ink);border:2px solid var(--line)}
+button:disabled{opacity:.45;cursor:default}
+button:focus-visible,.btn:focus-visible{outline:3px solid var(--ok);outline-offset:3px}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:18px}
+#status{color:var(--soft);font-size:15px}
+.room{display:grid;grid-template-columns:auto 1fr;gap:18px 26px;align-items:center;background:var(--panel);border-radius:16px;padding:18px 20px;margin-top:22px}
+@media (max-width:640px){.room{grid-template-columns:1fr}}
+#qr{background:#fff;border-radius:10px;padding:8px;width:172px;height:172px;display:grid;place-items:center}
+#qr img,#qr svg{width:156px;height:156px;image-rendering:pixelated}
+.room .lbl{font-size:12px;color:var(--soft);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.link{font-size:14px;overflow-wrap:anywhere}
+.devices{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:18px}
+.dev{border:2px solid var(--line);border-radius:14px;padding:12px 14px;position:relative}
+.dev .sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
+.dev h3{margin:0;font-size:16px}.dev .sub{font-size:13px;color:var(--soft)}
+.dev .st{font-size:13px;margin-top:4px}
+.dev.me::after{content:"this device";position:absolute;top:10px;right:12px;font-size:11px;color:var(--soft);text-transform:uppercase;letter-spacing:.05em}
+.layers{display:grid;grid-template-columns:repeat(30,1fr);gap:3px;margin:22px 0 6px}
+.layers i{height:34px;border-radius:4px;background:var(--empty);opacity:.55;transition:opacity .08s,transform .08s}
+.layers i.on{opacity:1;transform:scaleY(1.12)}
+.axis{display:flex;justify-content:space-between;font-size:12px;color:var(--soft)}
+.out{background:var(--panel);border-radius:16px;padding:18px 20px;margin-top:20px}
+.out .text{font-size:clamp(17px,2.2vw,21px);white-space:pre-wrap;min-height:3.2em}
+.out .text span{border-bottom:3px solid transparent}
+.verdict{font-size:clamp(22px,3.2vw,32px);font-weight:800;line-height:1.15;margin-top:12px;min-height:1.2em}
+.verdict.ok{color:var(--ok)}.verdict.bad{color:var(--bad)}
+.grid{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0 2px}
+.grid i{width:16px;height:16px;border-radius:4px;background:var(--empty)}
+.grid i.ok{background:var(--ok)}.grid i.bad{background:var(--bad)}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 20px;margin-top:12px;font-size:14px}
+.stats b{display:block;font-size:12px;color:var(--soft);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+.note{font-size:14px;color:var(--soft);max-width:72ch}
+.cta{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:14px;margin-top:12px}
+.cta a{display:block;border:1px solid var(--line);border-radius:14px;padding:14px 16px;text-decoration:none}
+.cta a b{display:block;font-size:17px;margin-bottom:4px}
+.cta a span{font-size:14px;color:var(--soft)}
+a{color:inherit}
+footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-top:40px;padding-top:16px}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <h1>One AI model, split across your devices. Same bits as one machine.</h1>
+  <p class="lead">Open this page on <b>two or more devices</b>: your laptop, your phone, a friend's PC. Each device runs <b>a slice of the layers</b> of a language model on its own GPU, right in the browser, and passes the result to the next one. The words that come out are checked against a single-machine reference: <b>every number is identical, bit for bit</b>, even across Apple, NVIDIA and Qualcomm GPUs.</p>
+</header>
+
+<section class="room" id="room">
+  <div id="qr" aria-label="QR code to join from another device">…</div>
+  <div>
+    <div class="lbl" id="roomlbl">Join from another device</div>
+    <div class="link mono" id="link">starting…</div>
+    <div class="controls">
+      <button id="copy" class="alt" disabled>Copy link</button>
+      <button id="go" disabled>Run the model</button>
+    </div>
+    <div class="controls"><span id="status">Connecting…</span></div>
+  </div>
+</section>
+
+<section>
+  <div class="devices" id="devices"></div>
+  <div class="layers" id="layers" aria-hidden="true"></div>
+  <div class="axis"><span>layer 1</span><span>SmolLM2 135M: 30 layers, each colored by the device that runs it</span><span>layer 30</span></div>
+</section>
+
+<section class="out" aria-live="polite">
+  <div class="note">Prompt: <span class="mono" id="prompt">…</span></div>
+  <div class="text" id="text"></div>
+  <div class="grid" id="grid" aria-hidden="true"></div>
+  <div class="verdict" id="verdict"></div>
+  <div class="stats" id="stats"></div>
+</section>
+
+<section>
+  <h2>Why this is surprising</h2>
+  <p class="note">Floating-point math depends on the order of operations, and every GPU and driver picks its own. Run the same model on two different GPUs and the numbers usually drift apart after a few layers; split it across two machines and you normally get a third, different answer. samebits fixes the arithmetic itself (no fused multiply-add, fixed reduction trees, its own <span class="mono">exp</span> and square roots), so a layer computed on an iPhone gives exactly the same 32-bit floats as on an RTX card. That makes the hand-off between devices invisible: the split result equals the single-machine result, and anyone can check it.</p>
+  <h2>Try the rest</h2>
+  <div class="cta">
+    <a href="./index.html"><b>Same bits on your GPU</b><span>Run Qwen2.5 0.5B and compare every probability with the reference.</span></a>
+    <a href="./h5/demo/index.html"><b>Catch a cheating AI</b><span>A referee with no model weights names the cheater by recomputing one number.</span></a>
+    <a id="repo" href="https://github.com/"><b>Use it in your app</b><span>Open source (Apache-2.0). One ES module, no server, no install.</span></a>
+  </div>
+</section>
+<footer>samebits, Apache-2.0. Model: SmolLM2 135M Instruct by Hugging Face, Apache-2.0, downloaded directly from Hugging Face. Devices talk directly to each other (WebRTC); the public PeerJS server only helps them find each other. Nothing else is uploaded.</footer>
+</div>
+
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script type="module">
+import { loadModel, detok, hashF32 } from './src/engine.js';
+import { GpuEngine } from './src/gpu.js';
+const MODEL_DIR = './models/smollm2-135m', CACHE_NAME = 'samebits-smollm2-135m-v1.bin', MAXPOS = 128;
+const $ = (id) => document.getElementById(id);
+const qs = new URLSearchParams(location.search), ROOM = qs.get('room'), IS_HOST = !ROOM;
+const NTOK = Math.min(+(qs.get('n') || 24), 24);
+const COLORS = ['var(--c0)', 'var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)'];
+const setStatus = (m) => { $('status').textContent = m; };
+const REPO = qs.get('repo') || (location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/')[1] || '') : '');
+if (REPO) $('repo').href = `https://github.com/${REPO}`;
+window.__together = { log: [] }; const tlog = (m) => { window.__together.log.push(m); console.log('[together]', m); };
+
+let meta, REF, adapter, gpuInfo = 'no WebGPU', eng = null, model = null, peer = null;
+const devices = []; // host: [{id, gpu, conn, me}]
+let myStage = null, nl = 30;
+
+function shortGpu(s) { return s.replace(/^(\w)/, (c) => c.toUpperCase()); }
+function drawDevices(list, meIdx) {
+  $('devices').innerHTML = list.map((d, i) => `<div class="dev${i === meIdx ? ' me' : ''}"><h3><span class="sw" style="background:${COLORS[i % 6]}"></span>Device ${i + 1}</h3><div class="sub">${esc(shortGpu(d.gpu || '…'))}</div><div class="st" id="dst-${i}">${d.l1 ? `layers ${d.l0 + 1}–${d.l1}` : 'waiting'}</div></div>`).join('');
+}
+function drawLayers(stages) {
+  $('layers').innerHTML = Array.from({ length: nl }, (_, l) => { const i = stages ? stages.findIndex((s) => l >= s.l0 && l < s.l1) : 0; return `<i id="L${l}" style="background:${COLORS[Math.max(i, 0) % 6]}"></i>`; }).join('');
+}
+function flash(st) { for (let l = 0; l < nl; l++) $('L' + l)?.classList.toggle('on', l >= st.l0 && l < st.l1); }
+const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+// ---------- weights: cache or stream from Hugging Face ----------
+async function readCache() { try { const f = await (await (await navigator.storage.getDirectory()).getFileHandle(CACHE_NAME)).getFile(); return f.size === meta.compact_size ? new Uint8Array(await f.arrayBuffer()) : null; } catch { return null; } }
+async function writeCache(b) { try { const fh = await (await navigator.storage.getDirectory()).getFileHandle(CACHE_NAME, { create: true }); const w = await fh.createWritable(); await w.write(b); await w.close(); } catch {} }
+function makeCopier(out) { const T = [...meta.tensors].sort((a, b) => a.src - b.src); let k = 0; return (chunk, pos) => { const end = pos + chunk.length; while (k < T.length && T[k].src + T[k].nbytes <= pos) k++; for (let j = k; j < T.length && T[j].src < end; j++) { const t = T[j], a = Math.max(pos, t.src), b = Math.min(end, t.src + t.nbytes); if (b > a) out.set(chunk.subarray(a - pos, b - pos), t.offset + (a - t.src)); } }; }
+async function download(say) {
+  const r = await fetch(meta.file.url); if (!r.ok || !r.body) throw new Error('download failed: HTTP ' + r.status);
+  const out = new Uint8Array(meta.compact_size), copy = makeCopier(out), rd = r.body.getReader(); let pos = 0, last = 0;
+  for (;;) { const { done, value } = await rd.read(); if (done) break; copy(value, pos); pos += value.length; if (performance.now() - last > 250) { last = performance.now(); say(`downloading the model from Hugging Face: ${(pos / 1e6).toFixed(0)} / ${(meta.file.size / 1e6).toFixed(0)} MB`); } }
+  if (pos !== meta.file.size) throw new Error('download incomplete'); return out;
+}
+async function ensureEngine(say) {
+  if (eng) return eng;
+  let bytes = await readCache(); if (!bytes) { bytes = await download(say); say('caching the model on this device…'); await writeCache(bytes); }
+  model = loadModel(meta, bytes);
+  const lim = adapter.limits, dev = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 256 * 1024 * 1024), maxBufferSize: Math.min(lim.maxBufferSize, 512 * 1024 * 1024) } });
+  eng = await GpuEngine.create(dev, model, MAXPOS, (m) => say(m.toLowerCase()));
+  return eng;
+}
+function argmax(a) { let b = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[b]) b = i; return b; }
+
+// ---------- start ----------
+(async () => {
+  try { [meta, REF] = await Promise.all([fetch(MODEL_DIR + '/model.json').then((r) => r.json()), fetch(MODEL_DIR + '/ref.json').then((r) => r.json())]); }
+  catch (e) { setStatus('Could not load the model description: ' + e.message); return; }
+  nl = meta.cfg ? meta.cfg.n_layer : 30; $('prompt').textContent = JSON.stringify(detok(meta.vocab, meta.prompt)); drawLayers(null);
+  if (navigator.gpu) { adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); if (adapter) { const i = adapter.info || {}; gpuInfo = [i.vendor, i.architecture, i.description].filter(Boolean).join(' · ') || 'WebGPU'; } }
+  if (!adapter) { setStatus('This browser has no WebGPU. Try a recent Chrome or Edge, or Safari 26+.'); return; }
+  if (typeof Peer === 'undefined') { setStatus('Could not load the connection library (PeerJS).'); return; }
+  IS_HOST ? host() : join();
+})();
+
+// ---------- host: stage 0, coordinates the run ----------
+function host() {
+  const id = 'samebits-' + Math.random().toString(36).slice(2, 10);
+  peer = new Peer(id, { debug: 1 });
+  devices.push({ id, gpu: gpuInfo, me: true }); drawDevices(devices, 0);
+  peer.on('open', () => {
+    const url = location.origin + location.pathname + '?room=' + id + (qs.get('repo') ? '&repo=' + encodeURIComponent(qs.get('repo')) : '');
+    $('link').textContent = url; $('copy').disabled = false; $('go').disabled = false; tlog('room ' + id);
+    $('copy').onclick = () => navigator.clipboard?.writeText(url).then(() => { $('copy').textContent = 'Copied'; });
+    try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); } catch { $('qr').textContent = 'QR unavailable'; }
+    setStatus('Scan the code or open the link on another device (or another tab). Then run. Alone works too.');
+    window.__together.room = url;
+  });
+  peer.on('error', (e) => { setStatus('Connection error: ' + e.type); tlog('peer error ' + e.type); });
+  peer.on('connection', (conn) => {
+    const d = { id: conn.peer, conn, gpu: '…', inbox: [], waiters: [] };
+    conn.on('data', (m) => {
+      if (m.t === 'hello') { d.gpu = m.gpu; devices.push(d); drawDevices(devices, 0); setStatus(`${devices.length} devices connected. Run when ready.`); tlog('joined ' + m.gpu); return; }
+      const w = d.waiters.shift(); w ? w(m) : d.inbox.push(m);
+    });
+    conn.on('close', () => { const i = devices.indexOf(d); if (i > 0) { devices.splice(i, 1); drawDevices(devices, 0); setStatus('A device left.'); } });
+  });
+  $('go').onclick = () => runHost().catch((e) => { setStatus('Failed: ' + e.message); tlog('fail ' + e.stack); $('go').disabled = false; });
+}
+const recv = (d, ms = 60000) => d.inbox.length ? Promise.resolve(d.inbox.shift()) : new Promise((r, j) => { const t = setTimeout(() => j(new Error('a device stopped answering')), ms); d.waiters.push((m) => { clearTimeout(t); r(m); }); });
+
+async function runHost() {
+  $('go').disabled = true; const k = devices.length;
+  const stages = devices.map((d, i) => ({ l0: Math.round(i * nl / k), l1: Math.round((i + 1) * nl / k) }));
+  devices.forEach((d, i) => Object.assign(d, stages[i])); drawDevices(devices, 0); drawLayers(stages);
+  const say = (m) => { setStatus(m); $('dst-0').textContent = m; };
+  for (let i = 1; i < k; i++) devices[i].conn.send({ t: 'plan', idx: i, stages, gpus: devices.map((x) => x.gpu) });
+  await ensureEngine(say); $('dst-0').textContent = `layers ${stages[0].l0 + 1}–${stages[0].l1}: ready`;
+  for (let i = 1; i < k; i++) { setStatus(`waiting for device ${i + 1} to load the model…`); const m = await recv(devices[i], 600000); if (m.t !== 'ready') throw new Error('device ' + (i + 1) + ': ' + (m.err || 'not ready')); $('dst-' + i).textContent = `layers ${stages[i].l0 + 1}–${stages[i].l1}: ready`; }
+  setStatus('Running…'); $('text').textContent = ''; $('verdict').textContent = ''; $('verdict').className = 'verdict';
+  $('grid').innerHTML = Array.from({ length: NTOK }, (_, i) => `<i id="g${i}"></i>`).join('');
+  const P = meta.prompt, steps = P.length + NTOK - 1, toks = [], gpuMs = new Array(k).fill(0); let tok = 0, same = 0, netMs = 0, t0 = performance.now(), tGen = 0;
+  for (let s = 0; s < steps; s++) {
+    const input = s < P.length ? P[s] : tok, needOut = s >= P.length - 1;
+    if (s === P.length - 1) tGen = performance.now();
+    flash(stages[0]); let g0 = performance.now();
+    let y = await eng.forwardRange(input, s, 0, stages[0].l1, k === 1); gpuMs[0] += performance.now() - g0;
+    let r = null;
+    if (k === 1) { if (needOut) r = { tok: argmax(y), hash: (await hashF32(y)).slice(0, 16) }; }
+    else for (let i = 1; i < k; i++) {
+      flash(stages[i]); const n0 = performance.now();
+      devices[i].conn.send({ t: 'x', s, x: y.buffer, need: needOut }); const m = await recv(devices[i]);
+      if (m.t === 'err') throw new Error('device ' + (i + 1) + ': ' + m.err);
+      gpuMs[i] += m.ms; netMs += performance.now() - n0 - m.ms;
+      if (i < k - 1) y = new Float32Array(m.x); else r = m;
+    }
+    if (!needOut) continue;
+    const g = toks.length; tok = r.tok; toks.push(tok);
+    const ok = REF.greedy && REF.greedy.hashes[g] === r.hash && REF.greedy.tokens[g] === tok; same += ok ? 1 : 0;
+    $('g' + g).className = ok ? 'ok' : 'bad'; $('text').textContent = detok(meta.vocab, toks);
+    for (let i = 1; i < k; i++) devices[i].conn.send({ t: 'tok', toks, g, ok });
+    if (g === NTOK - 1) break;
+  }
+  flash({ l0: -1, l1: -1 });
+  const dt = (performance.now() - tGen) / 1000, all = same === toks.length;
+  $('verdict').textContent = all ? `${same} / ${toks.length} words bit-identical to a single machine` + (k > 1 ? `, with the model split across ${k} devices.` : '. Now add a second device.') : `${toks.length - same} of ${toks.length} words differ from the reference.`;
+  $('verdict').className = 'verdict ' + (all ? 'ok' : 'bad');
+  $('stats').innerHTML = [['Speed', (toks.length / dt).toFixed(1) + ' words/s'], ['Devices', k], ['Network per word', k > 1 ? (netMs / steps).toFixed(0) + ' ms' : '—'], ...devices.map((d, i) => [`GPU time, device ${i + 1}`, gpuMs[i].toFixed(0) + ' ms'])].map(([a, b]) => `<div><b>${a}</b>${b}</div>`).join('');
+  window.__together.result = { k, same, n: toks.length, tps: +(toks.length / dt).toFixed(2), netMs: Math.round(netMs / steps), gpus: devices.map((d) => d.gpu), text: detok(meta.vocab, toks) };
+  for (let i = 1; i < k; i++) devices[i].conn.send({ t: 'done', verdict: $('verdict').textContent, ok: all });
+  setStatus('Done. Run again, or add another device.'); $('go').disabled = false;
+}
+
+// ---------- joiner: runs its slice when asked ----------
+function join() {
+  $('roomlbl').textContent = 'Joined a room'; $('link').textContent = 'Connecting to the first device…'; $('go').hidden = true; $('copy').hidden = true; $('qr').textContent = '✓';
+  peer = new Peer(undefined, { debug: 1 });
+  peer.on('error', (e) => { setStatus('Connection error: ' + e.type); tlog('peer error ' + e.type); });
+  peer.on('open', () => {
+    const conn = peer.connect(ROOM, { reliable: true });
+    conn.on('open', () => { conn.send({ t: 'hello', gpu: gpuInfo }); $('link').textContent = 'Connected. The first device starts the run.'; setStatus('Connected. Waiting for the first device to press Run.'); tlog('connected'); });
+    conn.on('data', async (m) => {
+      try {
+        if (m.t === 'plan') {
+          myStage = m.stages[m.idx]; myStage.last = m.idx === m.stages.length - 1; myStage.idx = m.idx;
+          drawDevices(m.stages.map((s, i) => ({ ...s, gpu: m.gpus[i] })), m.idx); drawLayers(m.stages);
+          const say = (x) => { setStatus(x); const e = $('dst-' + m.idx); if (e) e.textContent = x; };
+          await ensureEngine(say); say(`layers ${myStage.l0 + 1}–${myStage.l1}: ready`); conn.send({ t: 'ready' });
+          $('grid').innerHTML = Array.from({ length: NTOK }, (_, i) => `<i id="g${i}"></i>`).join(''); $('text').textContent = '';
+        } else if (m.t === 'x') {
+          flash(myStage); const g0 = performance.now(), x = new Float32Array(m.x);
+          const y = await eng.forwardRange(x, m.s, myStage.l0, myStage.l1, myStage.last); const ms = performance.now() - g0;
+          if (!myStage.last) conn.send({ t: 'r', x: y.buffer, ms });
+          else if (m.need) conn.send({ t: 'r', tok: argmax(y), hash: (await hashF32(y)).slice(0, 16), ms });
+          else conn.send({ t: 'r', ms });
+        } else if (m.t === 'tok') { $('text').textContent = detok(meta.vocab, m.toks); $('g' + m.g) && ($('g' + m.g).className = m.ok ? 'ok' : 'bad'); }
+        else if (m.t === 'done') { flash({ l0: -1, l1: -1 }); $('verdict').textContent = m.verdict; $('verdict').className = 'verdict ' + (m.ok ? 'ok' : 'bad'); setStatus('Done.'); window.__together.joinDone = m; }
+      } catch (e) { tlog('join fail ' + e.stack); setStatus('Failed: ' + e.message); conn.send({ t: 'err', err: e.message }); }
+    });
+    conn.on('close', () => setStatus('The first device left.'));
+  });
+}
+</script>
+</body>
+</html>

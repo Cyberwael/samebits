@@ -133,8 +133,9 @@ export class GpuEngine {
     const norm = (name, X, Y) => { const t = T[name]; ops.push([P.norm, bg(P.norm, [[0, res(X)], [1, res(B.norm, t.no, t.cols * 4)], [2, res(Y)], Z]), 1]); };
     const add = (X, Y) => ops.push([P.add, bg(P.add, [[0, res(X)], [1, res(Y)], Z]), Math.ceil(c.n_embd / 64)]);
     const slice = maxPos * kvd * 4;
+    this.L = []; // index of the first op of each layer (pipeline split points); L[n_layer] = output norm
     for (let l = 0; l < c.n_layer; l++) {
-      const p = `blk.${l}.`;
+      const p = `blk.${l}.`; this.L.push(ops.length);
       norm(p + 'attn_norm.weight', B.x, B.xn);
       await mv(p + 'attn_q.weight', B.xn, B.q); await mv(p + 'attn_k.weight', B.xn, B.k); await mv(p + 'attn_v.weight', B.xn, B.v);
       ops.push([P.ropeQ, bg(P.ropeQ, [[0, res(B.q)], [1, res(B.cos)], [2, res(B.sin)], [3, res(B.p)], Z]), c.n_head]);
@@ -148,6 +149,7 @@ export class GpuEngine {
       ops.push([P.silu, bg(P.silu, [[0, res(B.g)], [1, res(B.u)], [2, res(B.a)], Z]), Math.ceil(c.n_ff / 64)]);
       await mv(p + 'ffn_down.weight', B.a, B.tmp); add(B.x, B.tmp);
     }
+    this.L.push(ops.length);
     norm('output_norm.weight', B.x, B.xn);
     this.opsBody = ops.slice(); await mv(c.out_tensor, B.xn, B.logits); this.opsAll = ops;
   }
@@ -162,6 +164,21 @@ export class GpuEngine {
     d.queue.submit([enc.finish()]);
     if (!wantLogits) { await d.queue.onSubmittedWorkDone(); return null; }
     await B.read.mapAsync(GPUMapMode.READ); const y = new Float32Array(B.read.getMappedRange().slice(0)); B.read.unmap();
+    return y;
+  }
+  // Run only layers [l0, l1) for one position. input: a token id when l0 == 0, else the hidden state (Float32Array n_embd)
+  // coming from the previous stage. Returns the hidden state after layer l1-1, or the logits when l1 == n_layer and last.
+  async forwardRange(input, pos, l0, l1, last = false) {
+    const d = this.dev, B = this.B, c = this.m.cfg;
+    d.queue.writeBuffer(B.p, 0, new Uint32Array([pos, l0 === 0 ? input : 0, 0, 0]));
+    const x = l0 === 0 ? embedRow(this.m, input) : input; d.queue.writeBuffer(B.x, 0, x);
+    const end = last ? this.opsAll.length : this.L[l1];
+    const enc = d.createCommandEncoder(); const pass = enc.beginComputePass();
+    for (let i = this.L[l0]; i < end; i++) { const [pl, g, n] = this.opsAll[i]; pass.setPipeline(pl); pass.setBindGroup(0, g); pass.dispatchWorkgroups(n); }
+    pass.end();
+    const src = last ? B.logits : B.x, n = last ? c.n_vocab : c.n_embd;
+    enc.copyBufferToBuffer(src, 0, B.read, 0, n * 4); d.queue.submit([enc.finish()]);
+    await B.read.mapAsync(GPUMapMode.READ, 0, n * 4); const y = new Float32Array(B.read.getMappedRange(0, n * 4).slice(0)); B.read.unmap();
     return y;
   }
 }

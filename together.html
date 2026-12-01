@@ -146,12 +146,33 @@ async function download(say) {
   for (;;) { const { done, value } = await rd.read(); if (done) break; copy(value, pos); pos += value.length; if (performance.now() - last > 250) { last = performance.now(); say(`downloading the model from Hugging Face: ${(pos / 1e6).toFixed(0)} / ${(meta.file.size / 1e6).toFixed(0)} MB`); } }
   if (pos !== meta.file.size) throw new Error('download incomplete'); return out;
 }
-async function ensureEngine(say) {
-  if (eng) return eng;
-  let bytes = await readCache(); if (!bytes) { bytes = await download(say); say('caching the model on this device…'); await writeCache(bytes); }
+// Only the tensors this device's slice needs, fetched with HTTP Range requests (contiguous tensors merged).
+function neededTensors(st) {
+  const c = meta.cfg, last = st.l1 === c.n_layer;
+  return meta.tensors.filter((t) => { const m = t.name.match(/^blk\.(\d+)\./); if (m) return +m[1] >= st.l0 && +m[1] < st.l1; return (st.l0 === 0 && t.name === c.emb_tensor) || (last && (t.name === 'output_norm.weight' || t.name === c.out_tensor)); });
+}
+async function downloadPart(st, say) {
+  const T = neededTensors(st).sort((a, b) => a.src - b.src), runs = [];
+  for (const t of T) { const r = runs.at(-1); if (r && t.src - r.end < 65536) { r.end = Math.max(r.end, t.src + t.nbytes); r.ts.push(t); } else runs.push({ start: t.src, end: t.src + t.nbytes, ts: [t] }); }
+  const out = new Uint8Array(meta.compact_size), total = runs.reduce((s, r) => s + r.end - r.start, 0); let got = 0;
+  await Promise.all(runs.map(async (r) => {
+    const res = await fetch(meta.file.url, { headers: { Range: `bytes=${r.start}-${r.end - 1}` } });
+    if (res.status !== 206) throw new Error('the model host ignored the range request (HTTP ' + res.status + ')');
+    const b = new Uint8Array(await res.arrayBuffer()); if (b.length !== r.end - r.start) throw new Error('short range read');
+    for (const t of r.ts) out.set(b.subarray(t.src - r.start, t.src - r.start + t.nbytes), t.offset);
+    got += b.length; say(`downloading only this device's layers: ${(got / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB`);
+  }));
+  dl = total; return out;
+}
+let dl = 0;
+async function ensureEngine(say, st) {
+  if (eng && (!st || eng.__full || (eng.__st && eng.__st.l0 === st.l0 && eng.__st.l1 === st.l1))) return eng;
+  let bytes = await readCache(), full = !!bytes; dl = 0;
+  if (!bytes && st && !(st.l0 === 0 && st.l1 === meta.cfg.n_layer)) bytes = await downloadPart(st, say);
+  if (!bytes) { bytes = await download(say); dl = meta.file.size; full = true; say('caching the model on this device…'); await writeCache(bytes); }
   model = loadModel(meta, bytes);
   const lim = adapter.limits, dev = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 256 * 1024 * 1024), maxBufferSize: Math.min(lim.maxBufferSize, 512 * 1024 * 1024) } });
-  eng = await GpuEngine.create(dev, model, MAXPOS, (m) => say(m.toLowerCase()));
+  eng = await GpuEngine.create(dev, model, MAXPOS, (m) => say(m.toLowerCase())); eng.__full = full; eng.__st = st;
   return eng;
 }
 function argmax(a) { let b = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[b]) b = i; return b; }
@@ -199,8 +220,8 @@ async function runHost() {
   devices.forEach((d, i) => Object.assign(d, stages[i])); drawDevices(devices, 0); drawLayers(stages);
   const say = (m) => { setStatus(m); $('dst-0').textContent = m; };
   for (let i = 1; i < k; i++) devices[i].conn.send({ t: 'plan', idx: i, stages, gpus: devices.map((x) => x.gpu) });
-  await ensureEngine(say); $('dst-0').textContent = `layers ${stages[0].l0 + 1}–${stages[0].l1}: ready`;
-  for (let i = 1; i < k; i++) { setStatus(`waiting for device ${i + 1} to load the model…`); const m = await recv(devices[i], 600000); if (m.t !== 'ready') throw new Error('device ' + (i + 1) + ': ' + (m.err || 'not ready')); $('dst-' + i).textContent = `layers ${stages[i].l0 + 1}–${stages[i].l1}: ready`; }
+  await ensureEngine(say, stages[0]); $('dst-0').textContent = `layers ${stages[0].l0 + 1}–${stages[0].l1}: ready` + (dl ? ` (downloaded ${(dl / 1e6).toFixed(0)} MB)` : ' (from cache)');
+  for (let i = 1; i < k; i++) { setStatus(`waiting for device ${i + 1} to load the model…`); const m = await recv(devices[i], 600000); if (m.t !== 'ready') throw new Error('device ' + (i + 1) + ': ' + (m.err || 'not ready')); $('dst-' + i).textContent = `layers ${stages[i].l0 + 1}–${stages[i].l1}: ready` + (m.dl ? ` (downloaded ${(m.dl / 1e6).toFixed(0)} MB)` : ' (from cache)'); }
   setStatus('Running…'); $('text').textContent = ''; $('verdict').textContent = ''; $('verdict').className = 'verdict';
   $('grid').innerHTML = Array.from({ length: NTOK }, (_, i) => `<i id="g${i}"></i>`).join('');
   const P = meta.prompt, steps = P.length + NTOK - 1, toks = [], gpuMs = new Array(k).fill(0); let tok = 0, same = 0, netMs = 0, t0 = performance.now(), tGen = 0;
@@ -249,7 +270,7 @@ function join() {
           myStage = m.stages[m.idx]; myStage.last = m.idx === m.stages.length - 1; myStage.idx = m.idx;
           drawDevices(m.stages.map((s, i) => ({ ...s, gpu: m.gpus[i] })), m.idx); drawLayers(m.stages);
           const say = (x) => { setStatus(x); const e = $('dst-' + m.idx); if (e) e.textContent = x; };
-          await ensureEngine(say); say(`layers ${myStage.l0 + 1}–${myStage.l1}: ready`); conn.send({ t: 'ready' });
+          await ensureEngine(say, myStage); say(`layers ${myStage.l0 + 1}–${myStage.l1}: ready` + (dl ? ` (downloaded ${(dl / 1e6).toFixed(0)} MB)` : ' (from cache)')); conn.send({ t: 'ready', dl });
           $('grid').innerHTML = Array.from({ length: NTOK }, (_, i) => `<i id="g${i}"></i>`).join(''); $('text').textContent = '';
         } else if (m.t === 'x') {
           flash(myStage); const g0 = performance.now(), x = new Float32Array(m.x);

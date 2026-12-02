@@ -10,6 +10,8 @@ That's not "the same text most of the time" or "close within 1e-5". It's the sam
 
 **[▶ Run it on your GPU](https://CyberWael.github.io/samebits/)**: one click, nothing to install. Then add your GPU to the results.
 
+Other demos: [▶ catch a cheating AI](https://CyberWael.github.io/samebits/h5/demo/) · [▶ split one model across two devices](https://CyberWael.github.io/samebits/together.html) · [▶ is your GPU bit-exact?](https://CyberWael.github.io/samebits/bench/fma.html)
+
 | GPU | Platform | Greedy, 24 tokens | Sampled (seed 7), 24 tokens | Greedy tok/s |
 |---|---|---|---|---|
 | Apple GPU (Mac) | macOS | ✅ 24/24 bit-identical | ✅ 24/24 | 113 |

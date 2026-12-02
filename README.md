@@ -97,6 +97,8 @@ The full write-up, including how we found the Apple FMA contraction, is in [docs
 
 ## Catch a cheating AI (h5/)
 
+[![The referee catches the cheating server on an Apple GPU, in the browser](docs/img/catch-a-cheater.gif)](https://CyberWael.github.io/samebits/h5/demo/)
+
 Because honest runs are bit-identical everywhere, two providers that disagree prove that at least one cheats. [`h5/`](h5/) turns that into a referee:
 
 - Each provider commits to its whole computation: every intermediate vector of every layer, for every token, in one Merkle root, signed with its key.

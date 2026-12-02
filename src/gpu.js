@@ -87,8 +87,9 @@ var<workgroup> sc: array<f32, ${maxPos}>; var<workgroup> red: f32;
 const CHUNK = 65472; // rows per dispatch: < 65,535 workgroups, and 256-byte aligned offsets
 
 export class GpuEngine {
-  static async create(device, model, maxPos = 256, onProgress = () => {}) { const e = new GpuEngine(); await e.init(device, model, maxPos, onProgress); return e; }
-  async init(device, model, maxPos, onProgress) {
+  // range: optional { l0, l1, last } to build only some layers (pipeline stage); default is the whole model.
+  static async create(device, model, maxPos = 256, onProgress = () => {}, range = null) { const e = new GpuEngine(); await e.init(device, model, maxPos, onProgress, range); return e; }
+  async init(device, model, maxPos, onProgress, range = null) {
     this.dev = device; this.m = model; this.maxPos = maxPos; const c = model.cfg, d = device;
     const kvd = c.n_head_kv * c.head_dim, grp = c.n_head / c.n_head_kv; this.kvd = kvd;
     const S = GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST | GPUBufferUsage.COPY_SRC;
@@ -134,8 +135,9 @@ export class GpuEngine {
     const add = (X, Y) => ops.push([P.add, bg(P.add, [[0, res(X)], [1, res(Y)], Z]), Math.ceil(c.n_embd / 64)]);
     const slice = maxPos * kvd * 4;
     this.L = []; // index of the first op of each layer (pipeline split points); L[n_layer] = output norm
-    for (let l = 0; l < c.n_layer; l++) {
-      const p = `blk.${l}.`; this.L.push(ops.length);
+    const R = range || { l0: 0, l1: c.n_layer, last: true }; this.range = R;
+    for (let l = R.l0; l < R.l1; l++) {
+      const p = `blk.${l}.`; this.L[l] = ops.length;
       norm(p + 'attn_norm.weight', B.x, B.xn);
       await mv(p + 'attn_q.weight', B.xn, B.q); await mv(p + 'attn_k.weight', B.xn, B.k); await mv(p + 'attn_v.weight', B.xn, B.v);
       ops.push([P.ropeQ, bg(P.ropeQ, [[0, res(B.q)], [1, res(B.cos)], [2, res(B.sin)], [3, res(B.p)], Z]), c.n_head]);
@@ -149,9 +151,9 @@ export class GpuEngine {
       ops.push([P.silu, bg(P.silu, [[0, res(B.g)], [1, res(B.u)], [2, res(B.a)], Z]), Math.ceil(c.n_ff / 64)]);
       await mv(p + 'ffn_down.weight', B.a, B.tmp); add(B.x, B.tmp);
     }
-    this.L.push(ops.length);
-    norm('output_norm.weight', B.x, B.xn);
-    this.opsBody = ops.slice(); await mv(c.out_tensor, B.xn, B.logits); this.opsAll = ops;
+    this.L[R.l1] = ops.length;
+    if (R.last) { norm('output_norm.weight', B.x, B.xn); this.opsBody = ops.slice(); await mv(c.out_tensor, B.xn, B.logits); } else this.opsBody = ops.slice();
+    this.opsAll = ops;
   }
   async forward(token, pos, wantLogits = true) {
     const d = this.dev, B = this.B;

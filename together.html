@@ -37,7 +37,7 @@ button:focus-visible,.btn:focus-visible{outline:3px solid var(--ok);outline-offs
 .dev h3{margin:0;font-size:16px}.dev .sub{font-size:13px;color:var(--soft)}
 .dev .st{font-size:13px;margin-top:4px}
 .dev.me::after{content:"this device";position:absolute;top:10px;right:12px;font-size:11px;color:var(--soft);text-transform:uppercase;letter-spacing:.05em}
-.layers{display:grid;grid-template-columns:repeat(30,1fr);gap:3px;margin:22px 0 6px}
+.layers{display:grid;grid-template-columns:repeat(var(--nl,30),minmax(0,1fr));gap:3px;margin:22px 0 6px}
 .layers i{height:34px;border-radius:4px;background:var(--empty);opacity:.55;transition:opacity .08s,transform .08s}
 .layers i.on{opacity:1;transform:scaleY(1.12)}
 .axis{display:flex;justify-content:space-between;font-size:12px;color:var(--soft)}
@@ -77,13 +77,14 @@ footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-
       <button id="go" disabled>Run the model</button>
     </div>
     <div class="controls"><span id="status">Connecting…</span></div>
+    <div class="controls note" id="models"></div>
   </div>
 </section>
 
 <section>
   <div class="devices" id="devices"></div>
   <div class="layers" id="layers" aria-hidden="true"></div>
-  <div class="axis"><span>layer 1</span><span>SmolLM2 135M: 30 layers, each colored by the device that runs it</span><span>layer 30</span></div>
+  <div class="axis"><span>layer 1</span><span id="axis">30 layers, each colored by the device that runs it</span><span id="axisN">layer 30</span></div>
 </section>
 
 <section class="out" aria-live="polite">
@@ -104,7 +105,7 @@ footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-
     <a id="repo" href="https://github.com/"><b>Use it in your app</b><span>Open source (Apache-2.0). One ES module, no server, no install.</span></a>
   </div>
 </section>
-<footer>samebits, Apache-2.0. Model: SmolLM2 135M Instruct by Hugging Face, Apache-2.0, downloaded directly from Hugging Face. Devices talk directly to each other (WebRTC); the public PeerJS server only helps them find each other. Nothing else is uploaded.</footer>
+<footer>samebits, Apache-2.0. Models: SmolLM2 135M Instruct (Hugging Face) and Qwen2.5 0.5B Instruct (Qwen team), both Apache-2.0, downloaded directly from Hugging Face. Devices talk directly to each other (WebRTC); the public PeerJS server only helps them find each other. Nothing else is uploaded.</footer>
 </div>
 
 <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
@@ -112,7 +113,9 @@ footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-
 <script type="module">
 import { loadModel, detok, hashF32 } from './src/engine.js';
 import { GpuEngine } from './src/gpu.js';
-const MODEL_DIR = './models/smollm2-135m', CACHE_NAME = 'samebits-smollm2-135m-v1.bin', MAXPOS = 128;
+const MODELS = { smol: { dir: './models/smollm2-135m', cache: 'samebits-smollm2-135m-v1.bin', name: 'SmolLM2 135M', mb: 145 }, qwen: { dir: './models/qwen2.5-0.5b', cache: 'samebits-qwen2.5-0.5b-v1.bin', name: 'Qwen2.5 0.5B', mb: 676 } };
+const MKEY = MODELS[new URLSearchParams(location.search).get('model')] ? new URLSearchParams(location.search).get('model') : 'smol', MOD = MODELS[MKEY];
+const MODEL_DIR = MOD.dir, CACHE_NAME = MOD.cache, MAXPOS = 128;
 const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search), ROOM = qs.get('room'), IS_HOST = !ROOM;
 const NTOK = Math.min(+(qs.get('n') || 24), 24);
@@ -166,13 +169,17 @@ async function downloadPart(st, say) {
 }
 let dl = 0;
 async function ensureEngine(say, st) {
-  if (eng && (!st || eng.__full || (eng.__st && eng.__st.l0 === st.l0 && eng.__st.l1 === st.l1))) return eng;
+  st = st || { l0: 0, l1: meta.cfg.n_layer };
+  if (eng && eng.__st.l0 === st.l0 && eng.__st.l1 === st.l1) return eng;
+  if (eng) { try { eng.dev.destroy(); } catch {} eng = null; model = null; }
   let bytes = await readCache(), full = !!bytes; dl = 0;
-  if (!bytes && st && !(st.l0 === 0 && st.l1 === meta.cfg.n_layer)) bytes = await downloadPart(st, say);
+  if (!bytes && !(st.l0 === 0 && st.l1 === meta.cfg.n_layer)) bytes = await downloadPart(st, say);
   if (!bytes) { bytes = await download(say); dl = meta.file.size; full = true; say('caching the model on this device…'); await writeCache(bytes); }
-  model = loadModel(meta, bytes);
+  const need = new Set(neededTensors(st).map((t) => t.name)); model = loadModel(meta, bytes, (t) => need.has(t.name)); bytes = null;
   const lim = adapter.limits, dev = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 256 * 1024 * 1024), maxBufferSize: Math.min(lim.maxBufferSize, 512 * 1024 * 1024) } });
-  eng = await GpuEngine.create(dev, model, MAXPOS, (m) => say(m.toLowerCase())); eng.__full = full; eng.__st = st;
+  eng = await GpuEngine.create(dev, model, MAXPOS, (m) => say(m.toLowerCase()), { l0: st.l0, l1: st.l1, last: st.l1 === meta.cfg.n_layer }); eng.__full = full; eng.__st = st;
+  // The GPU holds the weights now; keep on the CPU only the embedding table, and only on the device that needs it.
+  const embG = model.T[meta.cfg.emb_tensor].group; for (const g of Object.keys(model.groups)) if (!(st.l0 === 0 && g === embG)) model.groups[g] = null;
   return eng;
 }
 function argmax(a) { let b = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[b]) b = i; return b; }
@@ -181,7 +188,7 @@ function argmax(a) { let b = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[
 (async () => {
   try { [meta, REF] = await Promise.all([fetch(MODEL_DIR + '/model.json').then((r) => r.json()), fetch(MODEL_DIR + '/ref.json').then((r) => r.json())]); }
   catch (e) { setStatus('Could not load the model description: ' + e.message); return; }
-  nl = meta.cfg ? meta.cfg.n_layer : 30; $('prompt').textContent = JSON.stringify(detok(meta.vocab, meta.prompt)); drawLayers(null);
+  nl = meta.cfg ? meta.cfg.n_layer : 30; $('layers').style.setProperty('--nl', nl); $('axis').textContent = `${MOD.name}: ${nl} layers, each colored by the device that runs it`; $('axisN').textContent = 'layer ' + nl; $('prompt').textContent = JSON.stringify(detok(meta.vocab, meta.prompt)); drawLayers(null);
   if (navigator.gpu) { adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); if (adapter) { const i = adapter.info || {}; gpuInfo = [i.vendor, i.architecture, i.description].filter(Boolean).join(' · ') || 'WebGPU'; } }
   if (!adapter) { setStatus('This browser has no WebGPU. Try a recent Chrome or Edge, or Safari 26+.'); return; }
   if (typeof Peer === 'undefined') { setStatus('Could not load the connection library (PeerJS).'); return; }
@@ -190,11 +197,12 @@ function argmax(a) { let b = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[
 
 // ---------- host: stage 0, coordinates the run ----------
 function host() {
+  $('models').innerHTML = 'Model: ' + Object.entries(MODELS).map(([k, m]) => k === MKEY ? `<b>${m.name}</b> (${m.mb} MB in total)` : `<a href="?model=${k}">${m.name}</a> (${m.mb} MB)`).join(' · ') + '. With several devices, each one downloads only its own layers.';
   const id = 'samebits-' + Math.random().toString(36).slice(2, 10);
   peer = new Peer(id, { debug: 1 });
   devices.push({ id, gpu: gpuInfo, me: true }); drawDevices(devices, 0);
   peer.on('open', () => {
-    const url = location.origin + location.pathname + '?room=' + id + (qs.get('repo') ? '&repo=' + encodeURIComponent(qs.get('repo')) : '');
+    const url = location.origin + location.pathname + '?room=' + id + (MKEY !== 'smol' ? '&model=' + MKEY : '') + (qs.get('repo') ? '&repo=' + encodeURIComponent(qs.get('repo')) : '');
     $('link').textContent = url; $('copy').disabled = false; $('go').disabled = false; tlog('room ' + id);
     $('copy').onclick = () => navigator.clipboard?.writeText(url).then(() => { $('copy').textContent = 'Copied'; });
     try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); } catch { $('qr').textContent = 'QR unavailable'; }

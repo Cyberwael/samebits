@@ -92,6 +92,7 @@ footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-
   <div class="text" id="text"></div>
   <div class="grid" id="grid" aria-hidden="true"></div>
   <div class="verdict" id="verdict"></div>
+  <p class="note" id="plain"></p>
   <div class="stats" id="stats"></div>
 </section>
 
@@ -118,7 +119,7 @@ const MKEY = MODELS[new URLSearchParams(location.search).get('model')] ? new URL
 const MODEL_DIR = MOD.dir, CACHE_NAME = MOD.cache, MAXPOS = 128;
 const $ = (id) => document.getElementById(id);
 const qs = new URLSearchParams(location.search), ROOM = qs.get('room'), IS_HOST = !ROOM;
-const NTOK = Math.min(+(qs.get('n') || 24), 24);
+const NTOK = Math.max(1, Math.min(24, parseInt(qs.get('n'), 10) || 24));
 const COLORS = ['var(--c0)', 'var(--c1)', 'var(--c2)', 'var(--c3)', 'var(--c4)', 'var(--c5)'];
 const setStatus = (m) => { $('status').textContent = m; };
 const REPO = qs.get('repo') || (location.hostname.endsWith('.github.io') ? location.hostname.split('.')[0] + '/' + (location.pathname.split('/')[1] || '') : '');
@@ -149,40 +150,55 @@ async function download(say) {
   for (;;) { const { done, value } = await rd.read(); if (done) break; copy(value, pos); pos += value.length; if (performance.now() - last > 250) { last = performance.now(); say(`downloading the model from Hugging Face: ${(pos / 1e6).toFixed(0)} / ${(meta.file.size / 1e6).toFixed(0)} MB`); } }
   if (pos !== meta.file.size) throw new Error('download incomplete'); return out;
 }
-// Only the tensors this device's slice needs, fetched with HTTP Range requests (contiguous tensors merged).
+// Only the tensors this device's slice needs. They are read with HTTP Range requests from the original
+// GGUF on Hugging Face (or from the local cache), and packed into a small buffer of their own.
 function neededTensors(st) {
   const c = meta.cfg, last = st.l1 === c.n_layer;
   return meta.tensors.filter((t) => { const m = t.name.match(/^blk\.(\d+)\./); if (m) return +m[1] >= st.l0 && +m[1] < st.l1; return (st.l0 === 0 && t.name === c.emb_tensor) || (last && (t.name === 'output_norm.weight' || t.name === c.out_tensor)); });
 }
-async function downloadPart(st, say) {
-  const T = neededTensors(st).sort((a, b) => a.src - b.src), runs = [];
-  for (const t of T) { const r = runs.at(-1); if (r && t.src - r.end < 65536) { r.end = Math.max(r.end, t.src + t.nbytes); r.ts.push(t); } else runs.push({ start: t.src, end: t.src + t.nbytes, ts: [t] }); }
-  const out = new Uint8Array(meta.compact_size), total = runs.reduce((s, r) => s + r.end - r.start, 0); let got = 0;
+async function loadPart(st, say, cached) {
+  const at = (t) => (cached ? t.offset : t.src); // where the tensor lives in the source
+  const need = neededTensors(st).map((t) => ({ ...t })).sort((a, b) => at(a) - at(b)), runs = [];
+  for (const t of need) { const r = runs.at(-1); if (r && at(t) - r.end < 65536) { r.end = Math.max(r.end, at(t) + t.nbytes); r.ts.push(t); } else runs.push({ start: at(t), end: at(t) + t.nbytes, ts: [t] }); }
+  let size = 0; for (const t of need) { t.newOffset = size; size += t.nbytes; }
+  const out = new Uint8Array(size), total = runs.reduce((s, r) => s + r.end - r.start, 0); let got = 0;
   await Promise.all(runs.map(async (r) => {
-    const res = await fetch(meta.file.url, { headers: { Range: `bytes=${r.start}-${r.end - 1}` } });
-    if (res.status !== 206) throw new Error('the model host ignored the range request (HTTP ' + res.status + ')');
-    const b = new Uint8Array(await res.arrayBuffer()); if (b.length !== r.end - r.start) throw new Error('short range read');
-    for (const t of r.ts) out.set(b.subarray(t.src - r.start, t.src - r.start + t.nbytes), t.offset);
-    got += b.length; say(`downloading only this device's layers: ${(got / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB`);
+    let b;
+    if (cached) b = new Uint8Array(await cached.slice(r.start, r.end).arrayBuffer());
+    else {
+      const res = await fetch(meta.file.url, { headers: { Range: `bytes=${r.start}-${r.end - 1}` } });
+      if (res.status !== 206) throw new Error('the model host ignored the range request (HTTP ' + res.status + ')');
+      b = new Uint8Array(await res.arrayBuffer());
+    }
+    if (b.length !== r.end - r.start) throw new Error('short read');
+    for (const t of r.ts) out.set(b.subarray(at(t) - r.start, at(t) - r.start + t.nbytes), t.newOffset);
+    got += b.length; if (!cached) say(`downloading only this device's layers: ${(got / 1e6).toFixed(0)} / ${(total / 1e6).toFixed(0)} MB`);
   }));
-  dl = total; return out;
+  if (!cached) dl = total;
+  return { meta: { ...meta, tensors: need.map((t) => ({ ...t, offset: t.newOffset })), compact_size: size }, bytes: out };
 }
-let dl = 0;
+async function cachedFile() { try { const f = await (await (await navigator.storage.getDirectory()).getFileHandle(CACHE_NAME)).getFile(); return f.size === meta.compact_size ? f : null; } catch { return null; } }
+let dl = 0, busyEngine = null;
 async function ensureEngine(say, st) {
   st = st || { l0: 0, l1: meta.cfg.n_layer };
   if (eng && eng.__st.l0 === st.l0 && eng.__st.l1 === st.l1) return eng;
   if (eng) { try { eng.dev.destroy(); } catch {} eng = null; model = null; }
-  let bytes = await readCache(), full = !!bytes; dl = 0;
-  if (!bytes && !(st.l0 === 0 && st.l1 === meta.cfg.n_layer)) bytes = await downloadPart(st, say);
-  if (!bytes) { bytes = await download(say); dl = meta.file.size; full = true; say('caching the model on this device…'); await writeCache(bytes); }
-  const need = new Set(neededTensors(st).map((t) => t.name)); model = loadModel(meta, bytes, (t) => need.has(t.name)); bytes = null;
+  dl = 0; const whole = st.l0 === 0 && st.l1 === meta.cfg.n_layer, cached = await cachedFile();
+  let m2 = meta, bytes;
+  if (whole) { if (cached) bytes = new Uint8Array(await cached.arrayBuffer()); else { bytes = await download(say); dl = meta.file.size; say('caching the model on this device…'); await writeCache(bytes); } }
+  else ({ meta: m2, bytes } = await loadPart(st, say, cached));
+  model = loadModel(m2, bytes); bytes = null;
+  // A GPU adapter gives one device only (Chrome 140+), so ask for a fresh adapter each time.
+  adapter = (await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' })) || adapter;
   const lim = adapter.limits, dev = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 256 * 1024 * 1024), maxBufferSize: Math.min(lim.maxBufferSize, 512 * 1024 * 1024) } });
-  eng = await GpuEngine.create(dev, model, MAXPOS, (m) => say(m.toLowerCase()), { l0: st.l0, l1: st.l1, last: st.l1 === meta.cfg.n_layer }); eng.__full = full; eng.__st = st;
+  dev.lost.then((i) => { if (i.reason !== 'destroyed') { setStatus('The GPU of this device was reset (' + i.message + '). Reload the page.'); eng = null; } });
+  eng = await GpuEngine.create(dev, model, MAXPOS, (m) => say(m.toLowerCase()), { l0: st.l0, l1: st.l1, last: st.l1 === meta.cfg.n_layer }); eng.__st = st;
   // The GPU holds the weights now; keep on the CPU only the embedding table, and only on the device that needs it.
-  const embG = model.T[meta.cfg.emb_tensor].group; for (const g of Object.keys(model.groups)) if (!(st.l0 === 0 && g === embG)) model.groups[g] = null;
+  const embG = model.T[meta.cfg.emb_tensor] && model.T[meta.cfg.emb_tensor].group; for (const g of Object.keys(model.groups)) if (!(st.l0 === 0 && g === embG)) model.groups[g] = null;
   return eng;
 }
 function argmax(a) { let b = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[b]) b = i; return b; }
+const xBytes = () => meta.cfg.n_embd * 4;
 
 // ---------- start ----------
 (async () => {
@@ -196,72 +212,92 @@ function argmax(a) { let b = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[
 })();
 
 // ---------- host: stage 0, coordinates the run ----------
+let RUN = 0, running = false;
+function goLabel() { const k = devices.length; $('go').textContent = k > 1 ? `Run on ${k} devices` : 'Run on this device alone'; }
 function host() {
   $('models').innerHTML = 'Model: ' + Object.entries(MODELS).map(([k, m]) => k === MKEY ? `<b>${m.name}</b> (${m.mb} MB in total)` : `<a href="?model=${k}">${m.name}</a> (${m.mb} MB)`).join(' · ') + '. With several devices, each one downloads only its own layers.';
   const id = 'samebits-' + Math.random().toString(36).slice(2, 10);
   peer = new Peer(id, { debug: 1 });
-  devices.push({ id, gpu: gpuInfo, me: true }); drawDevices(devices, 0);
+  devices.push({ id, gpu: gpuInfo, me: true }); drawDevices(devices, 0); goLabel();
   peer.on('open', () => {
     const url = location.origin + location.pathname + '?room=' + id + (MKEY !== 'smol' ? '&model=' + MKEY : '') + (qs.get('repo') ? '&repo=' + encodeURIComponent(qs.get('repo')) : '');
     $('link').textContent = url; $('copy').disabled = false; $('go').disabled = false; tlog('room ' + id);
-    $('copy').onclick = () => navigator.clipboard?.writeText(url).then(() => { $('copy').textContent = 'Copied'; });
+    $('copy').onclick = () => navigator.clipboard?.writeText(url).then(() => { $('copy').textContent = 'Copied'; }, () => {});
     try { const q = qrcode(0, 'M'); q.addData(url); q.make(); $('qr').innerHTML = q.createSvgTag({ cellSize: 4, margin: 0, scalable: true }); } catch { $('qr').textContent = 'QR unavailable'; }
-    setStatus('Scan the code or open the link on another device (or another tab). Then run. Alone works too.');
+    setStatus('Step 1: scan the code with your phone, or open the link on another computer or tab. Step 2: press Run.');
     window.__together.room = url;
   });
   peer.on('error', (e) => { setStatus('Connection error: ' + e.type); tlog('peer error ' + e.type); });
   peer.on('connection', (conn) => {
-    const d = { id: conn.peer, conn, gpu: '…', inbox: [], waiters: [] };
+    const d = { id: conn.peer, conn, gpu: '…', inbox: [], waiters: [], joined: false };
     conn.on('data', (m) => {
-      if (m.t === 'hello') { d.gpu = m.gpu; devices.push(d); drawDevices(devices, 0); setStatus(`${devices.length} devices connected. Run when ready.`); tlog('joined ' + m.gpu); return; }
+      if (!m || typeof m !== 'object') return;
+      if (m.t === 'hello') { if (d.joined || running) return; d.joined = true; d.gpu = String(m.gpu || 'unknown GPU').slice(0, 120); devices.push(d); drawDevices(devices, 0); goLabel(); setStatus(`${devices.length} devices connected. Press Run.`); tlog('joined ' + d.gpu); return; }
+      if (m.run !== RUN) return; // a late answer from an earlier run
       const w = d.waiters.shift(); w ? w(m) : d.inbox.push(m);
     });
-    conn.on('close', () => { const i = devices.indexOf(d); if (i > 0) { devices.splice(i, 1); drawDevices(devices, 0); setStatus('A device left.'); } });
+    conn.on('close', () => {
+      d.gone = true; d.waiters.splice(0).forEach((w) => w({ t: 'err', err: 'the device left', run: RUN }));
+      if (!running) { const i = devices.indexOf(d); if (i > 0) { devices.splice(i, 1); drawDevices(devices, 0); goLabel(); setStatus('A device left.'); } }
+    });
   });
-  $('go').onclick = () => runHost().catch((e) => { setStatus('Failed: ' + e.message); tlog('fail ' + e.stack); $('go').disabled = false; });
+  $('go').onclick = () => { running = true; runHost().catch((e) => { setStatus('Failed: ' + e.message); tlog('fail ' + e.stack); }).finally(() => { running = false; for (let i = devices.length - 1; i > 0; i--) if (devices[i].gone) devices.splice(i, 1); drawDevices(devices, 0); goLabel(); $('go').disabled = false; }); };
 }
-const recv = (d, ms = 60000) => d.inbox.length ? Promise.resolve(d.inbox.shift()) : new Promise((r, j) => { const t = setTimeout(() => j(new Error('a device stopped answering')), ms); d.waiters.push((m) => { clearTimeout(t); r(m); }); });
+function recv(d, ms = 60000) {
+  if (d.inbox.length) return Promise.resolve(d.inbox.shift());
+  if (d.gone) return Promise.resolve({ t: 'err', err: 'the device left' });
+  return new Promise((r, j) => { const w = (m) => { clearTimeout(t); r(m); }; const t = setTimeout(() => { const i = d.waiters.indexOf(w); if (i >= 0) d.waiters.splice(i, 1); j(new Error('a device stopped answering')); }, ms); d.waiters.push(w); });
+}
 
 async function runHost() {
-  $('go').disabled = true; const k = devices.length;
-  const stages = devices.map((d, i) => ({ l0: Math.round(i * nl / k), l1: Math.round((i + 1) * nl / k) }));
-  devices.forEach((d, i) => Object.assign(d, stages[i])); drawDevices(devices, 0); drawLayers(stages);
+  $('go').disabled = true; const run = ++RUN, team = devices.slice(0), k = team.length;
+  for (const d of team) { d.inbox = []; }
+  const stages = team.map((d, i) => ({ l0: Math.round(i * nl / k), l1: Math.round((i + 1) * nl / k) }));
+  team.forEach((d, i) => Object.assign(d, stages[i])); drawDevices(team, 0); drawLayers(stages);
   const say = (m) => { setStatus(m); $('dst-0').textContent = m; };
-  for (let i = 1; i < k; i++) devices[i].conn.send({ t: 'plan', idx: i, stages, gpus: devices.map((x) => x.gpu) });
+  for (let i = 1; i < k; i++) team[i].conn.send({ t: 'plan', run, idx: i, stages, gpus: team.map((x) => x.gpu) });
   await ensureEngine(say, stages[0]); $('dst-0').textContent = `layers ${stages[0].l0 + 1}–${stages[0].l1}: ready` + (dl ? ` (downloaded ${(dl / 1e6).toFixed(0)} MB)` : ' (from cache)');
-  for (let i = 1; i < k; i++) { setStatus(`waiting for device ${i + 1} to load the model…`); const m = await recv(devices[i], 600000); if (m.t !== 'ready') throw new Error('device ' + (i + 1) + ': ' + (m.err || 'not ready')); $('dst-' + i).textContent = `layers ${stages[i].l0 + 1}–${stages[i].l1}: ready` + (m.dl ? ` (downloaded ${(m.dl / 1e6).toFixed(0)} MB)` : ' (from cache)'); }
-  setStatus('Running…'); $('text').textContent = ''; $('verdict').textContent = ''; $('verdict').className = 'verdict';
+  for (let i = 1; i < k; i++) {
+    setStatus(`waiting for device ${i + 1} to load its layers…`); const m = await recv(team[i], 600000);
+    if (m.t !== 'ready') throw new Error('device ' + (i + 1) + ': ' + (m.err || 'not ready'));
+    $('dst-' + i).textContent = `layers ${stages[i].l0 + 1}–${stages[i].l1}: ready` + (+m.dl ? ` (downloaded ${(+m.dl / 1e6).toFixed(0)} MB)` : ' (from cache)');
+  }
+  setStatus('Running…'); $('text').textContent = ''; $('verdict').textContent = ''; $('verdict').className = 'verdict'; $('plain').textContent = '';
   $('grid').innerHTML = Array.from({ length: NTOK }, (_, i) => `<i id="g${i}"></i>`).join('');
-  const P = meta.prompt, steps = P.length + NTOK - 1, toks = [], gpuMs = new Array(k).fill(0); let tok = 0, same = 0, netMs = 0, t0 = performance.now(), tGen = 0;
+  const P = meta.prompt, steps = P.length + NTOK - 1, toks = [], gpuMs = new Array(k).fill(0); let tok = 0, same = 0, netMs = 0, tGen = 0;
   for (let s = 0; s < steps; s++) {
     const input = s < P.length ? P[s] : tok, needOut = s >= P.length - 1;
     if (s === P.length - 1) tGen = performance.now();
-    flash(stages[0]); let g0 = performance.now();
+    flash(stages[0]); const g0 = performance.now();
     let y = await eng.forwardRange(input, s, 0, stages[0].l1, k === 1); gpuMs[0] += performance.now() - g0;
     let r = null;
     if (k === 1) { if (needOut) r = { tok: argmax(y), hash: (await hashF32(y)).slice(0, 16) }; }
     else for (let i = 1; i < k; i++) {
       flash(stages[i]); const n0 = performance.now();
-      devices[i].conn.send({ t: 'x', s, x: y.buffer, need: needOut }); const m = await recv(devices[i]);
+      team[i].conn.send({ t: 'x', run, s, x: y.buffer, need: needOut }); const m = await recv(team[i]);
       if (m.t === 'err') throw new Error('device ' + (i + 1) + ': ' + m.err);
-      gpuMs[i] += m.ms; netMs += performance.now() - n0 - m.ms;
-      if (i < k - 1) y = new Float32Array(m.x); else r = m;
+      if (m.s !== s) throw new Error('device ' + (i + 1) + ' answered out of order');
+      const ms = +m.ms || 0; gpuMs[i] += ms; netMs += Math.max(0, performance.now() - n0 - ms);
+      if (i < k - 1) { if (!(m.x instanceof ArrayBuffer) || m.x.byteLength !== xBytes()) throw new Error('device ' + (i + 1) + ' sent a malformed hidden state'); y = new Float32Array(m.x); }
+      else r = m;
     }
     if (!needOut) continue;
+    if (!r || !Number.isInteger(r.tok) || typeof r.hash !== 'string') throw new Error('the last device sent a malformed result');
     const g = toks.length; tok = r.tok; toks.push(tok);
     const ok = REF.greedy && REF.greedy.hashes[g] === r.hash && REF.greedy.tokens[g] === tok; same += ok ? 1 : 0;
     $('g' + g).className = ok ? 'ok' : 'bad'; $('text').textContent = detok(meta.vocab, toks);
-    for (let i = 1; i < k; i++) devices[i].conn.send({ t: 'tok', toks, g, ok });
+    for (let i = 1; i < k; i++) team[i].conn.send({ t: 'tok', run, toks, g, ok });
     if (g === NTOK - 1) break;
   }
   flash({ l0: -1, l1: -1 });
   const dt = (performance.now() - tGen) / 1000, all = same === toks.length;
-  $('verdict').textContent = all ? `${same} / ${toks.length} words bit-identical to a single machine` + (k > 1 ? `, with the model split across ${k} devices.` : '. Now add a second device.') : `${toks.length - same} of ${toks.length} words differ from the reference.`;
+  $('verdict').textContent = all ? `${same} / ${toks.length} words bit-identical to a single machine` + (k > 1 ? `, with the model split across ${k} devices.` : '.') : `${toks.length - same} of ${toks.length} words differ from the reference.`;
   $('verdict').className = 'verdict ' + (all ? 'ok' : 'bad');
-  $('stats').innerHTML = [['Speed', (toks.length / dt).toFixed(1) + ' words/s'], ['Devices', k], ['Network per word', k > 1 ? (netMs / steps).toFixed(0) + ' ms' : '—'], ...devices.map((d, i) => [`GPU time, device ${i + 1}`, gpuMs[i].toFixed(0) + ' ms'])].map(([a, b]) => `<div><b>${a}</b>${b}</div>`).join('');
-  window.__together.result = { k, same, n: toks.length, tps: +(toks.length / dt).toFixed(2), netMs: Math.round(netMs / steps), gpus: devices.map((d) => d.gpu), text: detok(meta.vocab, toks) };
-  for (let i = 1; i < k; i++) devices[i].conn.send({ t: 'done', verdict: $('verdict').textContent, ok: all });
-  setStatus('Done. Run again, or add another device.'); $('go').disabled = false;
+  $('plain').textContent = all ? (k > 1 ? `In plain words: your ${k} devices, each doing part of the thinking, produced exactly the numbers one computer would, down to the last digit.` : 'In plain words: your device produced exactly the numbers of the reference computer. Now open the link on a second device and run again: the work will be split between them, and the result will still be exact.') : 'In plain words: some numbers differ from the reference. That should not happen; please report your GPU and browser.';
+  $('stats').innerHTML = [['Speed', (toks.length / dt).toFixed(1) + ' words/s'], ['Devices', k], ['Network per word', k > 1 ? (netMs / steps).toFixed(0) + ' ms' : '—'], ...team.map((d, i) => [`GPU time, device ${i + 1}`, gpuMs[i].toFixed(0) + ' ms'])].map(([a, b]) => `<div><b>${a}</b>${b}</div>`).join('');
+  window.__together.result = { k, same, n: toks.length, tps: +(toks.length / dt).toFixed(2), netMs: Math.round(netMs / steps), gpus: team.map((d) => d.gpu), text: detok(meta.vocab, toks) };
+  for (let i = 1; i < k; i++) team[i].conn.send({ t: 'done', run, verdict: $('verdict').textContent, plain: $('plain').textContent, ok: all });
+  setStatus('Done. Run again, or add another device.');
 }
 
 // ---------- joiner: runs its slice when asked ----------
@@ -269,28 +305,36 @@ function join() {
   $('roomlbl').textContent = 'Joined a room'; $('link').textContent = 'Connecting to the first device…'; $('go').hidden = true; $('copy').hidden = true; $('qr').textContent = '✓';
   peer = new Peer(undefined, { debug: 1 });
   peer.on('error', (e) => { setStatus('Connection error: ' + e.type); tlog('peer error ' + e.type); });
+  let wake = null; const keepAwake = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} };
   peer.on('open', () => {
     const conn = peer.connect(ROOM, { reliable: true });
-    conn.on('open', () => { conn.send({ t: 'hello', gpu: gpuInfo }); $('link').textContent = 'Connected. The first device starts the run.'; setStatus('Connected. Waiting for the first device to press Run.'); tlog('connected'); });
-    conn.on('data', async (m) => {
+    conn.on('open', () => { conn.send({ t: 'hello', gpu: gpuInfo }); keepAwake(); $('link').textContent = 'Connected. Keep this screen on; the first device starts the run.'; setStatus('Connected. Waiting for the first device to press Run.'); tlog('connected'); });
+    let q = Promise.resolve(), curRun = -1; // handle messages one at a time, in order
+    conn.on('data', (m) => { q = q.then(() => handle(m)).catch(() => {}); });
+    async function handle(m) {
+      if (!m || typeof m !== 'object') return;
       try {
         if (m.t === 'plan') {
-          myStage = m.stages[m.idx]; myStage.last = m.idx === m.stages.length - 1; myStage.idx = m.idx;
-          drawDevices(m.stages.map((s, i) => ({ ...s, gpu: m.gpus[i] })), m.idx); drawLayers(m.stages);
+          curRun = m.run; const st = m.stages[m.idx];
+          myStage = { l0: st.l0 | 0, l1: st.l1 | 0, last: m.idx === m.stages.length - 1, idx: m.idx };
+          drawDevices(m.stages.map((s, i) => ({ ...s, gpu: String(m.gpus[i] || '') })), m.idx); drawLayers(m.stages);
           const say = (x) => { setStatus(x); const e = $('dst-' + m.idx); if (e) e.textContent = x; };
-          await ensureEngine(say, myStage); say(`layers ${myStage.l0 + 1}–${myStage.l1}: ready` + (dl ? ` (downloaded ${(dl / 1e6).toFixed(0)} MB)` : ' (from cache)')); conn.send({ t: 'ready', dl });
-          $('grid').innerHTML = Array.from({ length: NTOK }, (_, i) => `<i id="g${i}"></i>`).join(''); $('text').textContent = '';
-        } else if (m.t === 'x') {
+          await ensureEngine(say, myStage); say(`layers ${myStage.l0 + 1}–${myStage.l1}: ready` + (dl ? ` (downloaded ${(dl / 1e6).toFixed(0)} MB)` : ' (from cache)')); conn.send({ t: 'ready', run: curRun, dl });
+          $('grid').innerHTML = Array.from({ length: NTOK }, (_, i) => `<i id="g${i}"></i>`).join(''); $('text').textContent = ''; $('verdict').textContent = ''; $('plain').textContent = '';
+        } else if (m.run !== curRun) { return; }
+        else if (m.t === 'x') {
+          if (!(m.x instanceof ArrayBuffer) || m.x.byteLength !== xBytes()) throw new Error('malformed hidden state');
           flash(myStage); const g0 = performance.now(), x = new Float32Array(m.x);
           const y = await eng.forwardRange(x, m.s, myStage.l0, myStage.l1, myStage.last); const ms = performance.now() - g0;
-          if (!myStage.last) conn.send({ t: 'r', x: y.buffer, ms });
-          else if (m.need) conn.send({ t: 'r', tok: argmax(y), hash: (await hashF32(y)).slice(0, 16), ms });
-          else conn.send({ t: 'r', ms });
-        } else if (m.t === 'tok') { $('text').textContent = detok(meta.vocab, m.toks); $('g' + m.g) && ($('g' + m.g).className = m.ok ? 'ok' : 'bad'); }
-        else if (m.t === 'done') { flash({ l0: -1, l1: -1 }); $('verdict').textContent = m.verdict; $('verdict').className = 'verdict ' + (m.ok ? 'ok' : 'bad'); setStatus('Done.'); window.__together.joinDone = m; }
-      } catch (e) { tlog('join fail ' + e.stack); setStatus('Failed: ' + e.message); conn.send({ t: 'err', err: e.message }); }
-    });
+          if (!myStage.last) conn.send({ t: 'r', run: curRun, s: m.s, x: y.buffer, ms });
+          else if (m.need) conn.send({ t: 'r', run: curRun, s: m.s, tok: argmax(y), hash: (await hashF32(y)).slice(0, 16), ms });
+          else conn.send({ t: 'r', run: curRun, s: m.s, ms });
+        } else if (m.t === 'tok') { $('text').textContent = detok(meta.vocab, m.toks); const c = $('g' + (m.g | 0)); if (c) c.className = m.ok ? 'ok' : 'bad'; }
+        else if (m.t === 'done') { flash({ l0: -1, l1: -1 }); $('verdict').textContent = String(m.verdict); $('plain').textContent = String(m.plain || ''); $('verdict').className = 'verdict ' + (m.ok ? 'ok' : 'bad'); setStatus('Done.'); window.__together.joinDone = m; }
+      } catch (e) { tlog('join fail ' + e.stack); setStatus('Failed: ' + e.message); conn.send({ t: 'err', run: curRun, err: String(e.message) }); }
+    }
     conn.on('close', () => setStatus('The first device left.'));
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') keepAwake(); });
   });
 }
 </script>

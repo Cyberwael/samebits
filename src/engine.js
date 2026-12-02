@@ -64,12 +64,12 @@ function f16(h) {
 }
 // keep(t): optional filter; tensors it rejects get no memory (for a device that runs only some layers).
 export function loadModel(meta, bytes, keep = null) {
-  const cfg = meta.cfg, T = {};
+  const cfg = meta.cfg, T = {}, tensors = meta.tensors.map((t) => ({ ...t })); // copies: meta is never modified
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   const align = (n) => Math.ceil(n / 256) * 256;
   const sizes = {}; let normSize = 0;
   const groupOf = (name) => (name.startsWith('blk.') ? 'L' + name.split('.')[1] : 'out');
-  for (const t of meta.tensors) {
+  for (const t of tensors) {
     if (keep && t.type === 'Q8_0' && !keep(t)) { t.group = null; continue; }
     if (t.type === 'Q8_0') { const g = (sizes[t.group = groupOf(t.name)] ??= { q: 0, d: 0 }); t.qo = g.q; g.q += align(t.rows * t.cols); t.do = g.d; g.d += align(t.rows * t.cols / 32 * 4); }
     else { t.no = normSize; normSize += align(t.cols * 4); }
@@ -77,7 +77,7 @@ export function loadModel(meta, bytes, keep = null) {
   const groups = {};
   for (const [g, s] of Object.entries(sizes)) groups[g] = { Q: new Int8Array(s.q), D: new Float32Array(s.d / 4) };
   const norm = new Float32Array(normSize / 4);
-  for (const t of meta.tensors) {
+  for (const t of tensors) {
     if (t.type === 'Q8_0' && !t.group) { T[t.name] = t; continue; }
     if (t.type === 'Q8_0') {
       const { Q, D } = groups[t.group]; const nb = t.rows * t.cols / 32;

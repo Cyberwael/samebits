@@ -96,7 +96,9 @@ export class GpuEngine {
     const up = (arr) => { const b = d.createBuffer({ size: Math.max(256, Math.ceil(arr.byteLength / 4) * 4), usage: S }); d.queue.writeBuffer(b, 0, arr.buffer, arr.byteOffset, arr.byteLength); return b; };
     const mk = (n) => d.createBuffer({ size: Math.max(256, n * 4), usage: S });
     const G = {};
-    for (const [g, { Q, D }] of Object.entries(model.groups)) { G[g] = { Q: up(Q), D: up(D) }; onProgress('Uploading weights to the GPU: group ' + g); }
+    const R = range || { l0: 0, l1: c.n_layer, last: true }; this.range = R;
+    // The embedding table ('out' group when tied) is read on the CPU; the GPU needs it only as the output head.
+    for (const [g, { Q, D }] of Object.entries(model.groups)) { if (g === 'out' && !R.last) continue; G[g] = { Q: up(Q), D: up(D) }; onProgress('Uploading weights to the GPU: group ' + g); }
     const B = this.B = {
       norm: up(model.norm), z: up(new Uint32Array(64)), x: mk(c.n_embd), xn: mk(c.n_embd), q: mk(c.n_embd), k: mk(kvd), v: mk(kvd), att: mk(c.n_embd), tmp: mk(c.n_embd),
       g: mk(c.n_ff), u: mk(c.n_ff), a: mk(c.n_ff), logits: mk(c.n_vocab), kc: mk(c.n_layer * maxPos * kvd), vc: mk(c.n_layer * maxPos * kvd),
@@ -127,7 +129,7 @@ export class GpuEngine {
         const rows = Math.min(CHUNK, t.rows - r0);
         const pl = await pipe(`mv${t.cols}_${r0}_${bias ? 'b' : ''}`, K.matvec(t.cols, r0, !!bias));
         const e = [[0, res(g.Q, t.qo + r0 * t.cols, rows * t.cols)], [1, res(g.D, t.do + r0 * t.cols / 32 * 4, rows * t.cols / 32 * 4)], [2, res(X)], [3, res(Y)], Z];
-        if (bias) e.push([4, res(B.norm, bias.no, t.rows * 4)]);
+        if (bias) e.push([4, res(B.norm, bias.no + r0 * 4, rows * 4)]);
         ops.push([pl, bg(pl, e), rows]);
       }
     };
@@ -135,7 +137,6 @@ export class GpuEngine {
     const add = (X, Y) => ops.push([P.add, bg(P.add, [[0, res(X)], [1, res(Y)], Z]), Math.ceil(c.n_embd / 64)]);
     const slice = maxPos * kvd * 4;
     this.L = []; // index of the first op of each layer (pipeline split points); L[n_layer] = output norm
-    const R = range || { l0: 0, l1: c.n_layer, last: true }; this.range = R;
     for (let l = R.l0; l < R.l1; l++) {
       const p = `blk.${l}.`; this.L[l] = ops.length;
       norm(p + 'attn_norm.weight', B.x, B.xn);

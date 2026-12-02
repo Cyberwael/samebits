@@ -30,6 +30,8 @@ Each device runs a slice of the layers on its own GPU and hands its hidden state
 | layers 1–15 / 16–30 | Apple GPU (Chrome tab) + Apple GPU (second browser app), via a shared store | ✅ 24/24 tokens and logits identical to one machine |
 | layers 1–15 / 16–30 | two browsers, SwiftShader, real WebRTC | ✅ 8/8 identical, 87 MB downloaded per device instead of 145 MB |
 
+Type your own prompt and the page gives the answer a **fingerprint** (SHA-256 of the exact logits behind every word). Ask *"What is the capital of France?"* to SmolLM2 and you get `aed048c669748e3d`: on one device, split across two, and in the plain-JavaScript reference. Anyone, anywhere, gets the same fingerprint.
+
 Normally, splitting a model across different hardware gives you a third, slightly different answer. Here the hand-off is invisible, and anyone can check it.
 
 ## Why this matters

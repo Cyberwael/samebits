@@ -34,6 +34,10 @@ Type your own prompt and the page gives the answer a **fingerprint** (SHA-256 of
 
 Normally, splitting a model across different hardware gives you a third, slightly different answer. Here the hand-off is invisible, and anyone can check it.
 
+## Is your GPU bit-exact? (bench)
+
+[bench/fma.html](https://CyberWael.github.io/samebits/bench/fma.html) runs the core kernels of a language model (a 4,096 × 4,096 mat-vec in float and integer form, exp, rsqrt) on your GPU and compares every value with an exact reference. It shows the one problem that started this project: Apple's shader compiler fuses `a*b+c` into a single FMA, so the same WGSL gives different bits on Apple than on NVIDIA, until the anti-fusion barrier is added.
+
 ## Use it in your app
 
 No server, no install, no build step. One ES module:

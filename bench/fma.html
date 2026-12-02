@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>samebits bench: is your GPU bit-exact?</title>
+<link href="https://fonts.googleapis.com/css2?family=Overpass:wght@400;600;800&family=Overpass+Mono:wght@500&display=swap" rel="stylesheet">
+<style>
+/* A lab bench: each compute kernel is measured against an exact reference. */
+:root{color-scheme:light dark;--bg:light-dark(#fbfbf2,#0d1c24);--sea:light-dark(#bfe3ee,#123542);--ink:light-dark(#13242e,#e8f1f4);--soft:light-dark(#4d5d66,#9fb3bc);--brown:#a8551b;--mag:#d6127e;--ok:light-dark(#1d7a46,#5fd08f);--line:light-dark(#d8dccb,#24414e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Overpass,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,56px) max(5vw,16px);max-width:1240px;margin:0 auto}
+header.band{padding-bottom:12px}
+h1{font-weight:800;font-size:clamp(30px,4.5vw,46px);line-height:1.05;margin:0 0 12px;text-wrap:balance}
+h2{font-size:22px;margin:0 0 6px}
+p.lead{max-width:70ch;color:var(--soft);margin:0}
+.machine{background:var(--sea);border-radius:14px;padding:16px 20px;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px 24px;margin-top:20px}
+.machine div{font-size:14px}.machine b{display:block;font-size:13px;color:var(--soft);font-weight:600}
+button{font:600 17px Overpass,sans-serif;min-height:48px;padding:0 26px;border-radius:999px;border:0;background:var(--mag);color:#fff;cursor:pointer}
+button:focus-visible{outline:3px solid var(--brown);outline-offset:3px}
+button:disabled{opacity:.5;cursor:default}
+button.alt{background:transparent;color:var(--ink);border:2px solid var(--line)}
+.controls{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-top:20px}
+#status{font-size:15px;color:var(--soft)}
+table{width:100%;border-collapse:collapse;margin-top:8px}
+th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:13px;color:var(--soft);font-weight:600}
+td.num{text-align:right;white-space:nowrap}
+.fp{font-family:"Overpass Mono",ui-monospace,monospace;font-size:14px}
+.yes{color:var(--ok);font-weight:700}.no{color:var(--mag);font-weight:700}.na{color:var(--soft)}
+.what{font-size:14px;color:var(--soft)}
+pre{background:var(--sea);padding:14px;border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;max-height:260px;overflow:auto}
+.note{font-size:14px;color:var(--soft);max-width:72ch}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--soft)}.stack td:empty{display:none}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<header class="band">
+  <h1>Can your GPU compute an AI bit for bit, like any other GPU?</h1>
+  <p class="lead">This bench runs, on your graphics card, the computations that make up most of a language model, written in several ways. For each one it compares the result, value by value, with an exact reference computed in the page. "Exact" means your GPU computes it bit for bit as IEEE single precision specifies, so like any other GPU that also gets "exact".</p>
+  <div class="machine"><div><b>GPU</b><span id="gpu">detecting…</span></div><div><b>Browser</b><span id="ua">…</span></div><div><b>Hardware integer dot product</b><span id="dp4">…</span></div></div>
+  <div class="controls"><button id="go">Run the test</button><button id="copy" class="alt" disabled>Copy the result</button><span id="status">Takes less than a minute.</span></div>
+</header>
+<main class="band">
+  <h2>Results</h2>
+  <table class="stack"><thead><tr><th>Test</th><th>What is computed</th><th>Verdict</th><th>Difference</th><th>Time</th><th>Fingerprint</th></tr></thead><tbody id="rows"><tr><td colspan="6" class="na">No results yet.</td></tr></tbody></table>
+  <p class="note">A 4,096 × 4,096 matrix times a vector, like one layer of a model. Tests 1 and 2 use floating point, tests 3 and 4 integers, as in a quantized model. Tests 5 and 6 are the model's math functions: 5 uses the GPU's built-in ones, 6 a hand-written version made of additions and multiplications only. The "anti-fusion" tests stop the GPU's shader compiler from fusing "a × b + c" into a single operation, which the WebGPU spec allows it to do. On Apple GPUs, that fusion alone is what breaks exactness.</p>
+  <h2 style="margin-top:28px">Result to copy</h2>
+  <pre id="out">—</pre>
+</main>
+<script type="module">
+{
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+$('ua').textContent = (navigator.userAgent.match(/(Chrome|Firefox|Edg|Safari)\/[\d.]+/g) || [navigator.userAgent]).join(' ');
+const M = 4096, K = 4096, BS = 32, NB = K / BS, NE = 65536, WG = 256;
+const fr = Math.fround;
+let device = null, gpuInfo = 'none', hasDP4 = false;
+const results = [];
+
+// --- reproducible pseudo-random data ---
+function rng(seed) { let s = seed >>> 0 || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+function makeData() {
+  const r = rng(12345);
+  const qa = new Int8Array(M * K), qx = new Int8Array(K);
+  for (let i = 0; i < qa.length; i++) qa[i] = Math.floor(r() * 255) - 127;
+  for (let i = 0; i < K; i++) qx[i] = Math.floor(r() * 255) - 127;
+  const da = new Float32Array(M * NB), dx = new Float32Array(NB);
+  for (let i = 0; i < da.length; i++) da[i] = 0.001 + r() * 0.02;
+  for (let i = 0; i < NB; i++) dx[i] = 0.001 + r() * 0.02;
+  const af = new Float32Array(M * K), xf = new Float32Array(K);
+  for (let row = 0; row < M; row++) for (let k = 0; k < K; k++) af[row * K + k] = fr(da[row * NB + (k >> 5)] * qa[row * K + k]);
+  for (let k = 0; k < K; k++) xf[k] = fr(dx[k >> 5] * qx[k]);
+  const pack = (q) => { const u = new Uint32Array(q.length / 4); for (let i = 0; i < u.length; i++) u[i] = ((q[4 * i] & 255) | ((q[4 * i + 1] & 255) << 8) | ((q[4 * i + 2] & 255) << 16) | ((q[4 * i + 3] & 255) << 24)) >>> 0; return u; };
+  const v = new Float32Array(NE); for (let i = 0; i < NE; i++) v[i] = fr(-10 + r() * 20);
+  return { qa, qx, da, dx, af, xf, pa: pack(qa), px: pack(qx), v };
+}
+
+// --- exact references (IEEE single precision, operation by operation) ---
+function refSeq(D) { const y = new Float32Array(M); for (let row = 0; row < M; row++) { let acc = 0; const o = row * K; for (let k = 0; k < K; k++) acc = fr(acc + fr(D.af[o + k] * D.xf[k])); y[row] = acc; } return y; }
+function refTree(D) { const y = new Float32Array(M), s = new Float32Array(WG); for (let row = 0; row < M; row++) { const o = row * K; for (let t = 0; t < WG; t++) { let acc = 0; for (let k = t; k < K; k += WG) acc = fr(acc + fr(D.af[o + k] * D.xf[k])); s[t] = acc; } for (let st = WG / 2; st >= 1; st >>= 1) for (let t = 0; t < st; t++) s[t] = fr(s[t] + s[t + st]); y[row] = s[0]; } return y; }
+function refInt(D) { const y = new Float32Array(M); for (let row = 0; row < M; row++) { let acc = 0; for (let b = 0; b < NB; b++) { let is = 0; const o = row * K + b * BS; for (let j = 0; j < BS; j++) is += D.qa[o + j] * D.qx[b * BS + j]; acc = fr(acc + fr(fr(D.da[row * NB + b] * D.dx[b]) * fr(is))); } y[row] = acc; } return y; }
+const C = [1.0, 1.0, 0.5, 0.16666667, 0.041666668, 0.008333334, 0.0013888889].map(fr);
+function pexp(x) { const t = fr(x * fr(1.442695)); const n = Math.floor(fr(t + 0.5)); const r = fr(x - fr(n * fr(0.6931472))); let p = C[6]; for (let i = 5; i >= 0; i--) p = fr(fr(p * r) + C[i]); return fr(p * Math.pow(2, n)); }
+function refPexp(D) { const y = new Float32Array(NE); for (let i = 0; i < NE; i++) y[i] = pexp(D.v[i]); return y; }
+
+// --- noyaux WGSL ---
+const SRC = {
+  seq: `@group(0) @binding(0) var<storage, read> A: array<f32>; @group(0) @binding(1) var<storage, read> X: array<f32>; @group(0) @binding(2) var<storage, read_write> Y: array<f32>;
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { let r = g.x; if (r >= ${M}u) { return; } var acc = 0.0; let o = r * ${K}u;
+    for (var k = 0u; k < ${K}u; k++) { acc = acc + A[o + k] * X[k]; } Y[r] = acc; }`,
+  tree: `@group(0) @binding(0) var<storage, read> A: array<f32>; @group(0) @binding(1) var<storage, read> X: array<f32>; @group(0) @binding(2) var<storage, read_write> Y: array<f32>;
+    var<workgroup> s: array<f32, ${WG}>;
+    @compute @workgroup_size(${WG}) fn main(@builtin(local_invocation_id) l: vec3u, @builtin(workgroup_id) w: vec3u) { let t = l.x; let o = w.x * ${K}u; var acc = 0.0;
+    for (var k = t; k < ${K}u; k += ${WG}u) { acc = acc + A[o + k] * X[k]; } s[t] = acc; workgroupBarrier();
+    for (var st = ${WG / 2}u; st >= 1u; st = st >> 1u) { if (t < st) { s[t] = s[t] + s[t + st]; } workgroupBarrier(); }
+    if (t == 0u) { Y[w.x] = s[0]; } }`,
+  int: `@group(0) @binding(0) var<storage, read> PA: array<u32>; @group(0) @binding(1) var<storage, read> PX: array<u32>; @group(0) @binding(2) var<storage, read_write> Y: array<f32>;
+    @group(0) @binding(3) var<storage, read> DA: array<f32>; @group(0) @binding(4) var<storage, read> DX: array<f32>;
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { let r = g.x; if (r >= ${M}u) { return; } var acc = 0.0;
+    for (var b = 0u; b < ${NB}u; b++) { var is = 0i;
+      for (var w = 0u; w < 8u; w++) { let pa = PA[(r * ${K}u + b * 32u) / 4u + w]; let px = PX[b * 8u + w];
+        for (var j = 0u; j < 4u; j++) { let sh = 24u - 8u * j; is = is + (bitcast<i32>(pa << sh) >> 24u) * (bitcast<i32>(px << sh) >> 24u); } }
+      acc = acc + (DA[r * ${NB}u + b] * DX[b]) * f32(is); } Y[r] = acc; }`,
+  dp4: `@group(0) @binding(0) var<storage, read> PA: array<u32>; @group(0) @binding(1) var<storage, read> PX: array<u32>; @group(0) @binding(2) var<storage, read_write> Y: array<f32>;
+    @group(0) @binding(3) var<storage, read> DA: array<f32>; @group(0) @binding(4) var<storage, read> DX: array<f32>;
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { let r = g.x; if (r >= ${M}u) { return; } var acc = 0.0;
+    for (var b = 0u; b < ${NB}u; b++) { var is = 0i; let o = (r * ${K}u + b * 32u) / 4u;
+      for (var w = 0u; w < 8u; w++) { is = is + dot4I8Packed(PA[o + w], PX[b * 8u + w]); }
+      acc = acc + (DA[r * ${NB}u + b] * DX[b]) * f32(is); } Y[r] = acc; }`,
+  builtin: `@group(0) @binding(0) var<storage, read> V: array<f32>; @group(0) @binding(1) var<storage, read_write> Y: array<f32>;
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { let i = g.x; if (i >= ${NE}u) { return; } let x = V[i];
+    Y[i] = exp(x); Y[i + ${NE}u] = inverseSqrt(abs(x) + 1.0); Y[i + ${2 * NE}u] = tanh(x); }`,
+  pexp: `@group(0) @binding(0) var<storage, read> V: array<f32>; @group(0) @binding(1) var<storage, read_write> Y: array<f32>;
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { let i = g.x; if (i >= ${NE}u) { return; } let x = V[i];
+    let t = x * 1.442695; let n = floor(t + 0.5); let r = x - n * 0.6931472;
+    var p = ${C[6]}; p = p * r + ${C[5]}; p = p * r + ${C[4]}; p = p * r + ${C[3]}; p = p * r + ${C[2]}; p = p * r + ${C[1]}; p = p * r + ${C[0]};
+    Y[i] = p * bitcast<f32>((i32(n) + 127) << 23u); }`,
+  seqx: `@group(0) @binding(0) var<storage, read> A: array<f32>; @group(0) @binding(1) var<storage, read> X: array<f32>; @group(0) @binding(2) var<storage, read_write> Y: array<f32>; @group(0) @binding(5) var<storage, read> Z: array<u32>;
+    fn h(v: f32) -> f32 { return bitcast<f32>(bitcast<u32>(v) ^ Z[0]); }
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { let r = g.x; if (r >= ${M}u) { return; } var acc = 0.0; let o = r * ${K}u;
+    for (var k = 0u; k < ${K}u; k++) { acc = h(acc + h(A[o + k] * X[k])); } Y[r] = acc; }`,
+  intx: `@group(0) @binding(0) var<storage, read> PA: array<u32>; @group(0) @binding(1) var<storage, read> PX: array<u32>; @group(0) @binding(2) var<storage, read_write> Y: array<f32>;
+    @group(0) @binding(3) var<storage, read> DA: array<f32>; @group(0) @binding(4) var<storage, read> DX: array<f32>; @group(0) @binding(5) var<storage, read> Z: array<u32>;
+    fn h(v: f32) -> f32 { return bitcast<f32>(bitcast<u32>(v) ^ Z[0]); }
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { let r = g.x; if (r >= ${M}u) { return; } var acc = 0.0;
+    for (var b = 0u; b < ${NB}u; b++) { var is = 0i; let o = (r * ${K}u + b * 32u) / 4u;
+      for (var w = 0u; w < 8u; w++) { is = is + dot4I8Packed(PA[o + w], PX[b * 8u + w]); }
+      acc = h(acc + h(h(DA[r * ${NB}u + b] * DX[b]) * f32(is))); } Y[r] = acc; }`,
+  pexpx: `@group(0) @binding(0) var<storage, read> V: array<f32>; @group(0) @binding(1) var<storage, read_write> Y: array<f32>; @group(0) @binding(5) var<storage, read> Z: array<u32>;
+    fn h(v: f32) -> f32 { return bitcast<f32>(bitcast<u32>(v) ^ Z[0]); }
+    @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) { let i = g.x; if (i >= ${NE}u) { return; } let x = V[i];
+    let t = h(x * 1.442695); let n = floor(h(t + 0.5)); let r = h(x - h(n * 0.6931472));
+    var p = ${C[6]}; p = h(h(p * r) + ${C[5]}); p = h(h(p * r) + ${C[4]}); p = h(h(p * r) + ${C[3]}); p = h(h(p * r) + ${C[2]}); p = h(h(p * r) + ${C[1]}); p = h(h(p * r) + ${C[0]});
+    Y[i] = p * bitcast<f32>((i32(n) + 127) << 23u); }`,
+};
+
+function buf(data, usage = GPUBufferUsage.STORAGE) { const b = device.createBuffer({ size: Math.max(16, data.byteLength), usage: usage | GPUBufferUsage.COPY_DST }); device.queue.writeBuffer(b, 0, data); return b; }
+async function run(name, inputs, outLen, groups, z) {
+  const mod = device.createShaderModule({ code: SRC[name] });
+  const info = await mod.getCompilationInfo(); const err = info.messages.find((m) => m.type === 'error'); if (err) throw new Error(name + ' : ' + err.message);
+  const pipe = await device.createComputePipelineAsync({ layout: 'auto', compute: { module: mod, entryPoint: 'main' } });
+  const out = device.createBuffer({ size: outLen * 4, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+  const entries = inputs.map((b, i) => ({ binding: i < 2 ? i : i + 1, resource: { buffer: b } }));
+  entries.push({ binding: 2, resource: { buffer: out } });
+  const fixed = entries.map((e) => ({ ...e }));
+  if (inputs.length === 1) { fixed[0].binding = 0; fixed[1].binding = 1; }
+  if (z) fixed.push({ binding: 5, resource: { buffer: z } });
+  const bg = device.createBindGroup({ layout: pipe.getBindGroupLayout(0), entries: fixed });
+  const once = () => { const enc = device.createCommandEncoder(); const p = enc.beginComputePass(); p.setPipeline(pipe); p.setBindGroup(0, bg); p.dispatchWorkgroups(groups); p.end(); device.queue.submit([enc.finish()]); return device.queue.onSubmittedWorkDone(); };
+  await once();
+  const reps = 10, t0 = performance.now(); for (let i = 0; i < reps; i++) once(); await device.queue.onSubmittedWorkDone(); const ms = (performance.now() - t0) / reps;
+  const rb = device.createBuffer({ size: outLen * 4, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+  const enc = device.createCommandEncoder(); enc.copyBufferToBuffer(out, 0, rb, 0, outLen * 4); device.queue.submit([enc.finish()]);
+  await rb.mapAsync(GPUMapMode.READ); const y = new Float32Array(rb.getMappedRange().slice(0)); rb.unmap();
+  return { y, ms };
+}
+async function sha(a) { const b = await crypto.subtle.digest('SHA-256', a.buffer); return [...new Uint8Array(b)].map((x) => x.toString(16).padStart(2, '0')).join('').slice(0, 16); }
+function compare(y, ref) {
+  const a = new Int32Array(y.buffer), b = new Int32Array(ref.buffer); let n = 0, mx = 0;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) { n++; const d = Math.abs((a[i] < 0 ? -2147483648 - a[i] : a[i]) - (b[i] < 0 ? -2147483648 - b[i] : b[i])); if (d > mx) mx = d; }
+  return { n, mx };
+}
+const LABELS = {
+  seq: ['1. Float, fixed order', 'Each row summed in a fixed order by a single thread'],
+  tree: ['2. Float, reduction', 'Like real engines: 256 threads sum in a tree'],
+  int: ['3. Integers, quantized model', 'Exact integer products, then scaled per block'],
+  dp4: ['4. Integers, hardware instruction', 'Same computation with the GPU\'s integer dot product'],
+  builtin: ['5. GPU built-ins', 'exp, inverse square root, tanh from the GPU (no exact reference possible)'],
+  pexp: ['6. Hand-written exp', 'Exponential from additions and multiplications only'],
+  seqx: ['1b. Float + anti-fusion', 'Test 1, forcing rounding after every operation'],
+  intx: ['4b. Integers + anti-fusion', 'Test 4, forcing rounding after every float operation'],
+  pexpx: ['6b. Hand-written exp + anti-fusion', 'Test 6, forcing rounding after every operation'],
+};
+function render() {
+  $('rows').innerHTML = results.map((r) => {
+    const [t, w] = LABELS[r.id];
+    const v = r.err ? `<span class="no">error</span>` : r.ref === false ? '<span class="na">compare across machines</span>' : r.n === 0 ? '<span class="yes">exact</span>' : '<span class="no">different</span>';
+    const e = r.err ? esc(r.err.slice(0, 120)) : r.ref === false ? '—' : r.n === 0 ? '0' : `${r.n} values, ${r.mx} ULP max`;
+    return `<tr><td>${t}</td><td class="what">${w}</td><td>${v}</td><td>${e}</td><td class="num">${r.ms != null ? r.ms.toFixed(2) + ' ms' : '—'}</td><td class="fp">${esc(r.h || '—')}</td></tr>`;
+  }).join('');
+  $('out').textContent = 'B1 ' + JSON.stringify({ gpu: gpuInfo, ua: $('ua').textContent, dp4: hasDP4, r: results.map((r) => [r.id, r.err ? 'ERR:' + r.err.slice(0, 80) : r.ref === false ? 'nr' : r.n, r.mx || 0, r.ms != null ? +r.ms.toFixed(3) : null, r.h]) });
+}
+
+(async () => {
+  if (!navigator.gpu) { $('gpu').textContent = 'WebGPU not available'; $('go').disabled = true; return; }
+  hasDP4 = !!(navigator.gpu.wgslLanguageFeatures && navigator.gpu.wgslLanguageFeatures.has('packed_4x8_integer_dot_product'));
+  $('dp4').textContent = hasDP4 ? 'available' : 'not available';
+  const a = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+  if (!a) { $('gpu').textContent = 'no adapter'; $('go').disabled = true; return; }
+  const i = a.info || {}; gpuInfo = [i.vendor, i.architecture, i.description].filter(Boolean).join(' · ') || 'adaptateur';
+  $('gpu').textContent = gpuInfo;
+  device = await a.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: Math.min(a.limits.maxStorageBufferBindingSize, 1 << 30), maxBufferSize: Math.min(a.limits.maxBufferSize, 1 << 30) } });
+})();
+
+$('go').addEventListener('click', async () => {
+  $('go').disabled = true; results.length = 0;
+  try {
+    $('status').textContent = 'Preparing data and exact references…'; await new Promise((r) => setTimeout(r, 30));
+    const D = makeData();
+    const plan = [
+      ['seq', () => run('seq', [buf(D.af), buf(D.xf)], M, M / 64), () => refSeq(D)],
+      ['tree', () => run('tree', [buf(D.af), buf(D.xf)], M, M), () => refTree(D)],
+      ['int', () => run('int', [buf(D.pa), buf(D.px), buf(D.da), buf(D.dx)], M, M / 64), () => refInt(D)],
+      ['dp4', () => run('dp4', [buf(D.pa), buf(D.px), buf(D.da), buf(D.dx)], M, M / 64), () => refInt(D)],
+      ['builtin', () => run('builtin', [buf(D.v)], 3 * NE, NE / 64), null],
+      ['pexp', () => run('pexp', [buf(D.v)], NE, NE / 64), () => refPexp(D)],
+      ['seqx', () => run('seqx', [buf(D.af), buf(D.xf)], M, M / 64, buf(new Uint32Array([0, 0, 0, 0]))), () => refSeq(D)],
+      ['intx', () => run('intx', [buf(D.pa), buf(D.px), buf(D.da), buf(D.dx)], M, M / 64, buf(new Uint32Array([0, 0, 0, 0]))), () => refInt(D)],
+      ['pexpx', () => run('pexpx', [buf(D.v)], NE, NE / 64, buf(new Uint32Array([0, 0, 0, 0]))), () => refPexp(D)],
+    ];
+    for (const [id, gpu, ref] of plan) {
+      $('status').textContent = 'Test ' + LABELS[id][0] + '…'; await new Promise((r) => setTimeout(r, 10));
+      const r = { id };
+      try {
+        if ((id === 'dp4' || id === 'intx') && !hasDP4) throw new Error('instruction not available in this browser');
+        const g = await gpu(); r.ms = g.ms; r.h = await sha(g.y);
+        if (ref) { const c = compare(g.y, ref()); r.n = c.n; r.mx = c.mx; } else r.ref = false;
+      } catch (e) { r.err = String(e && e.message || e); }
+      results.push(r); render();
+    }
+    $('status').textContent = 'Done. Copy the result and share it in an issue on GitHub.'; $('copy').disabled = false;
+  } catch (e) { $('status').textContent = 'Error: ' + (e && e.message || e); console.error(e); }
+  $('go').disabled = false;
+});
+$('copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText($('out').textContent); $('copy').textContent = 'Copied'; } catch { $('copy').textContent = 'Select the block below'; } });
+window.__b1 = { results };
+}
+</script>
+</body>
+</html>

@@ -1,3 +1,4 @@
 models/*/weights.bin
 *.gguf
 node_modules/
+h5/worker/

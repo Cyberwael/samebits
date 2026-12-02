@@ -1,0 +1,13 @@
+{
+  "name": "samebits",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Bit-identical LLM inference across GPU vendors, in the browser (WebGPU).",
+  "license": "Apache-2.0",
+  "scripts": {
+    "test": "node h5/t_merkle.mjs && node tools/test_tokenizer.mjs",
+    "weights": "node tools/fetch_weights.mjs models/smollm2-135m",
+    "test:full": "node tools/fetch_weights.mjs models/smollm2-135m && node h5/t_root.mjs 3 0 0 models/smollm2-135m && node h5/t_game.mjs models/smollm2-135m"
+  }
+}

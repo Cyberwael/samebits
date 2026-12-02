@@ -6,7 +6,7 @@ import { commitModel, Prover } from './commit.js';
 import { Referee } from './referee.js';
 import { hex } from './merkle.js';
 
-const dir = process.argv[2] || process.env.MODEL_DIR || '../models/smollm', N = +(process.argv[3] || 3), TEMP = +(process.argv[4] || 0), ONLY = process.argv[5] || '';
+const dir = process.argv[2] || process.env.MODEL_DIR || new URL('../models/smollm2-135m', import.meta.url).pathname, N = +(process.argv[3] || 3), TEMP = +(process.argv[4] || 0), ONLY = process.argv[5] || '';
 const meta = JSON.parse(readFileSync(dir + '/model.json', 'utf8')), bytes = new Uint8Array(readFileSync(dir + '/weights.bin'));
 const model = loadModel(meta, bytes), L = layout(model.cfg), P = meta.prompt.length;
 let t = Date.now(); const mc = commitModel(meta, bytes); console.log(`model root ${hex(mc.tree.root).slice(0, 16)}… (${mc.ws.n} leaves, ${(Date.now() - t) / 1000}s)`);

@@ -1,0 +1,8 @@
+samebits
+Copyright 2026 the samebits authors. Licensed under the Apache License, Version 2.0 (see LICENSE).
+
+This repository contains data derived from third-party models, redistributed under their licenses:
+- models/qwen2.5-0.5b/model.json (vocabulary) and merges.json: derived from Qwen2.5-0.5B-Instruct, (c) the Qwen team, Apache License 2.0. https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct
+- models/smollm2-135m/model.json (vocabulary) and merges.json: derived from SmolLM2-135M-Instruct, (c) Hugging Face, Apache License 2.0. https://huggingface.co/HuggingFaceTB/SmolLM2-135M-Instruct
+Model weights are not included; the pages download them from Hugging Face at run time.
+Third-party code loaded at run time: PeerJS (MIT), qrcode-generator (MIT).

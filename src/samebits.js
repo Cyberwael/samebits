@@ -24,12 +24,18 @@ async function download(meta, onProgress) {
   if (pos !== meta.file.size) throw new Error('download incomplete'); return out;
 }
 
+// Weights of a model in samebits' compact layout: from the device cache, or streamed from Hugging Face once.
+export async function loadWeights(meta, cacheName, onProgress = () => {}) {
+  let bytes = await cached(cacheName, meta.compact_size); if (!bytes) { bytes = await download(meta, onProgress); await cache(cacheName, bytes); }
+  return bytes;
+}
+
 export async function load({ model = 'smol', base = new URL('..', import.meta.url).href, onProgress = () => {}, maxPos = 256 } = {}) {
   const M = MODELS[model]; if (!M) throw new Error('unknown model: ' + model);
   if (!navigator.gpu) throw new Error('WebGPU is not available in this browser');
   const dir = new URL(M.dir + '/', base).href;
   const [meta, mg] = await Promise.all([fetch(dir + 'model.json').then((r) => r.json()), fetch(dir + 'merges.json').then((r) => r.json())]);
-  let bytes = await cached(M.cache, meta.compact_size); if (!bytes) { bytes = await download(meta, onProgress); await cache(M.cache, bytes); }
+  let bytes = await loadWeights(meta, M.cache, onProgress);
   const m = loadModel(meta, bytes); bytes = null;
   const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); if (!adapter) throw new Error('no WebGPU adapter');
   const lim = adapter.limits, dev = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 256 * 1024 * 1024), maxBufferSize: Math.min(lim.maxBufferSize, 512 * 1024 * 1024) } });

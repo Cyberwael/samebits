@@ -5,7 +5,7 @@ import { generate, layout, LAYER_KINDS } from './trace.js';
 import { commitModel, Prover } from './commit.js';
 import { Referee } from './referee.js';
 import { hex } from './merkle.js';
-const dir = '/root/b2/models/qwen05', meta = JSON.parse(readFileSync(dir + '/model.json', 'utf8')), bytes = new Uint8Array(readFileSync(dir + '/weights.bin'));
+const dir = process.argv[2] || process.env.MODEL_DIR || new URL('../models/qwen2.5-0.5b', import.meta.url).pathname, meta = JSON.parse(readFileSync(dir + '/model.json', 'utf8')), bytes = new Uint8Array(readFileSync(dir + '/weights.bin'));
 const model = loadModel(meta, bytes), L = layout(model.cfg), P = meta.prompt.length, N = 2, TASK = { prompt: meta.prompt, temp: 0, seed: 7, n: N };
 let t = Date.now(); const mc = commitModel(meta, bytes); console.log('weights root', hex(mc.tree.root).slice(0, 16), (Date.now() - t) / 1000, 's');
 const ref = new Referee({ cfg: meta.cfg, tensors: meta.tensors }, mc.tree.root);

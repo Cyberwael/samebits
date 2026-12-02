@@ -78,12 +78,13 @@ footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-
 </div>
 
 <script type="module">
-import { loadModel, sample, xorshift, detok } from './engine.js';
-import { GpuTraceEngine } from './gpu_trace.js';
-import { layout, tokVec, vecTok } from './trace.js';
-import { commitModel, Prover } from './commit.js';
-import { Referee } from './referee.js';
-import { hex } from './merkle.js';
+import { loadModel, sample, xorshift, detok } from '../engine.js';
+import { GpuTraceEngine } from '../gpu_trace.js';
+import { layout, tokVec, vecTok } from '../trace.js';
+import { commitModel, Prover } from '../commit.js';
+import { Referee } from '../referee.js';
+import { hex } from '../merkle.js';
+import { loadWeights } from '../../src/samebits.js';
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const KIND = { x0: 'token embedding', h: 'attention input norm', q: 'attention query', k: 'attention key', v: 'attention value', att: 'attention output', xm: 'residual after attention', h2: 'feed-forward input norm', g: 'feed-forward gate', u: 'feed-forward up projection', a: 'feed-forward activation', xo: 'feed-forward output', hf: 'final norm', logits: 'next-word score', tok: 'chosen word' };
@@ -102,13 +103,8 @@ async function boot() {
   if (!adapter) { $('status').textContent = 'No WebGPU adapter.'; return; }
   const lim = adapter.limits;
   device = await adapter.requestDevice({ requiredLimits: { maxStorageBufferBindingSize: Math.min(lim.maxStorageBufferBindingSize, 256 * 1024 * 1024), maxBufferSize: Math.min(lim.maxBufferSize, 512 * 1024 * 1024) } });
-  meta = await (await fetch('./model.json')).json();
-  const TOTAL = 143025408; bytes = new Uint8Array(TOTAL); let got = 0;
-  for (let i = 0; i < 7; i++) {
-    const t = (await (await fetch(`./model/w${i}.txt`)).text()).trim();
-    const b = Uint8Array.fromBase64 ? Uint8Array.fromBase64(t) : Uint8Array.from(atob(t), (c) => c.charCodeAt(0));
-    bytes.set(b, got); got += b.length; $('status').textContent = `Loading the model: ${(got / 1e6).toFixed(0)} / 143 MB`;
-  }
+  meta = await (await fetch('../../models/smollm2-135m/model.json')).json();
+  bytes = await loadWeights(meta, 'samebits-smollm2-135m-v1.bin', (p) => { if (p.loaded) $('status').textContent = `Downloading the model from Hugging Face: ${(p.loaded / 1e6).toFixed(0)} / ${(p.total / 1e6).toFixed(0)} MB`; });
   $('status').textContent = 'Fingerprinting the model…'; await new Promise((r) => setTimeout(r, 20));
   mc = commitModel(meta, bytes); publicMeta = { cfg: meta.cfg, tensors: meta.tensors };
   const i = adapter.info || {};

@@ -27,7 +27,8 @@ samebits defines its arithmetic op by op (see [how-it-works.md](how-it-works.md)
 
 ## Limits
 
-- Greedy decoding only on this page, with a fixed prompt (there is no tokenizer in the browser yet).
+- Greedy decoding only. The default prompt is checked against a stored reference; your own prompt gets a fingerprint instead (`src/tokenizer.js` encodes it, matching Hugging Face's tokenizers on our test strings).
+- A split across different vendors (phone + PC) follows from the identical per-layer activations measured in `h5/` but has not been run yet.
 - Every hop costs one network round trip per token, so speed is bounded by latency: about 2 tokens/s through a cloud store, much faster on a direct LAN link.
 - The host relays every hidden state (star topology). A chain would halve the hops.
 - No protection against a device that lies. That is what the refereed protocol in [`h5/`](../h5/) is for: it pins the first wrong value and names the device that produced it.

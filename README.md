@@ -15,15 +15,15 @@ That's not "the same text most of the time" or "close within 1e-5". It's the sam
 | Apple GPU (Mac) | macOS | ✅ 24/24 bit-identical | ✅ 24/24 | 113 |
 | NVIDIA GeForce RTX 5070 | Windows | ✅ 24/24 | ✅ 24/24 | 141 |
 | Qualcomm Adreno (Android) | Android | ✅ 24/24 | ✅ 24/24 | 25 |
-| SwiftShader (CPU software GPU) | Linux, headless Chrome | ✅ 24/24 | ✅ 24/24 | — |
+| SwiftShader (CPU software GPU) | Linux, headless Chrome | ✅ (short runs) | ✅ (short runs) | — |
 
-*"Bit-identical" means the SHA-256 of every logit vector (first 64 bits shown) equals the reference. Speeds include hashing every logit vector and reading it back to JavaScript, so they understate the engine.*
+*"Bit-identical" means the SHA-256 of every logit vector (first 64 bits shown) equals the reference. Speeds include hashing every logit vector and reading it back to JavaScript, so they understate the engine. Raw notes: [results/](results/).*
 
 ## New: one model, split across your devices
 
 **[▶ Open it on two devices](https://OWNER.github.io/samebits/together.html)** (a laptop and a phone, two PCs, or just two tabs).
 
-Each device runs a slice of the layers on its own GPU and hands its hidden state (576 floats, 2.3 KB) to the next device over a direct WebRTC link. Each device downloads only the weights of its own layers from Hugging Face. The words that come out are checked against the single-machine reference, and they match **bit for bit**, because a layer computed on one GPU gives exactly the same floats as on any other.
+Each device runs a slice of the layers on its own GPU and hands its hidden state (576 floats, 2.3 KB) to the next device over a direct WebRTC link. Each device downloads only the weights of its own layers from Hugging Face. The words that come out are checked against the single-machine reference, and they match **bit for bit**. Every intermediate activation is already identical across Apple and NVIDIA GPUs (12/12 random tasks, see [results/](results/)), so the hand-off between devices changes nothing. Splits tested so far: two Apple GPU instances, and two software GPUs over real WebRTC; a phone + PC split is the next test.
 
 | Split | Devices | Result |
 |---|---|---|
@@ -123,4 +123,4 @@ Deterministic inference is an active field more broadly. Thinking Machines showe
 
 ## License
 
-Apache-2.0. The model, Qwen2.5 0.5B Instruct, is © the Qwen team, Apache-2.0. The demo downloads it directly from Hugging Face; it isn't redistributed here.
+Apache-2.0. Models: Qwen2.5 0.5B Instruct (© the Qwen team) and SmolLM2 135M Instruct (© Hugging Face), both Apache-2.0. The weights are downloaded directly from Hugging Face and are not redistributed here; the tokenizer vocabularies and merges in `models/*/` are derived from those models under the same license (see [NOTICE](NOTICE)).

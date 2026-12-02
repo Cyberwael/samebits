@@ -32,7 +32,7 @@ fn h(v: f32) -> f32 { return bitcast<f32>(bitcast<u32>(v) ^ Z[0]); }
 
 `h(x)` returns `x`. But the value of `Z[0]` comes from a buffer, so the compiler can't know it's zero. It must materialize the rounded result of `x` before the XOR, and can't fuse across it. Every floating-point operation in samebits is wrapped: `h(h(a * b) + c)`.
 
-With the barrier, the Mac and an iPhone matched NVIDIA, Adreno and SwiftShader bit for bit on every kernel.
+With the barrier, the Mac matched NVIDIA and SwiftShader bit for bit on every kernel, and the full model then matched on Adreno too.
 
 ## Step 3: remove every other degree of freedom
 

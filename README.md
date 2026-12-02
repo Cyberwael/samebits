@@ -19,7 +19,7 @@ That's not "the same text most of the time" or "close within 1e-5". It's the sam
 
 *"Bit-identical" means the SHA-256 of every logit vector (first 64 bits shown) equals the reference. Speeds include hashing every logit vector and reading it back to JavaScript, so they understate the engine. Raw notes: [results/](results/).*
 
-## New: one model, split across your devices
+## One model, split across your devices
 
 **[▶ Open it on two devices](https://OWNER.github.io/samebits/together.html)** (a laptop and a phone, two PCs, or just two tabs).
 
@@ -48,6 +48,17 @@ No server, no install, no build step. One ES module:
 ```
 
 Full example: [examples/hello.html](examples/hello.html). The fingerprint is a SHA-256 over the exact logits behind every word, so two users can prove they got the same answer from the same model without sending the answer.
+
+## Status: a research prototype, free to reuse
+
+This is a finished experiment, not a maintained product. Everything is Apache-2.0: take the engine, the tokenizer, the split page or the referee and build on it. What is most reusable:
+
+- `src/engine.js` + `src/gpu.js`: a fully specified f32 arithmetic for LLM inference and the WGSL kernels that reproduce it on any WebGPU GPU (the anti-fusion barrier, fixed reductions, hand-written exp/rsqrt).
+- `src/tokenizer.js`: a small byte-level BPE tokenizer for SmolLM2 and Qwen2.5, checked against Hugging Face `tokenizers`.
+- `together.html`: pipeline-split inference over WebRTC where each device downloads only its own layers.
+- `h5/`: commitments over every intermediate activation and a referee that names a cheating prover by recomputing one value.
+
+Issues and pull requests are welcome, but answers may be slow.
 
 ## Why this matters
 
@@ -118,6 +129,8 @@ node tools/make_ref.mjs models/qwen2.5-0.5b 24      # pure JavaScript, takes a w
 ## Prior art
 
 The closest work is Gensyn's [Verde and RepOps](https://arxiv.org/abs/2502.19405) (2025): refereed delegation for ML, with operators made bitwise reproducible so a referee can recompute the first disputed operator. RepOps was shown on NVIDIA GPUs in CUDA (FP32). samebits does the same kind of thing across vendors (Apple, NVIDIA, Qualcomm) in the browser, for token-by-token generation.
+
+Splitting a model across browser devices is not new either: [SwarmLLM / Pooled](https://github.com/Nehanth/pooled/wiki) runs much larger models (Qwen 27B across a MacBook and an iPhone) and is far faster. samebits does not compete on size or speed; what it adds is that the split result is bit-identical to one machine, which makes a participant's work checkable.
 
 Deterministic inference is an active field more broadly. Thinking Machines showed that most serving nondeterminism comes from batch-size-dependent kernels. Recent papers obtain bit-identical results across NVIDIA GPU generations (ReproFuse), and across NVIDIA GPUs and x86/ARM CPUs using integer-only arithmetic (DetLLM). As far as we know, samebits is the first to show bit-identical LLM inference across GPU vendors (Apple, NVIDIA, Qualcomm; every intermediate activation checked on Apple and NVIDIA) inside the browser, with zero install, plus a crowd-sourced way to check it. If you know of earlier work, please open an issue: we'll gladly cite it.
 

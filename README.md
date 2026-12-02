@@ -8,7 +8,7 @@ samebits runs a real language model (Qwen2.5 0.5B) in the browser on WebGPU. Eve
 
 That's not "the same text most of the time" or "close within 1e-5". It's the same 151,936 floats per token, down to the last bit, on a MacBook, an RTX 5070 and an Android phone.
 
-**[▶ Run it on your GPU](https://OWNER.github.io/samebits/)**: one click, nothing to install. Then add your GPU to the results.
+**[▶ Run it on your GPU](https://CyberWael.github.io/samebits/)**: one click, nothing to install. Then add your GPU to the results.
 
 | GPU | Platform | Greedy, 24 tokens | Sampled (seed 7), 24 tokens | Greedy tok/s |
 |---|---|---|---|---|
@@ -21,7 +21,7 @@ That's not "the same text most of the time" or "close within 1e-5". It's the sam
 
 ## One model, split across your devices
 
-**[▶ Open it on two devices](https://OWNER.github.io/samebits/together.html)** (a laptop and a phone, two PCs, or just two tabs).
+**[▶ Open it on two devices](https://CyberWael.github.io/samebits/together.html)** (a laptop and a phone, two PCs, or just two tabs).
 
 Each device runs a slice of the layers on its own GPU and hands its hidden state (576 floats, 2.3 KB) to the next device over a direct WebRTC link. Each device downloads only the weights of its own layers from Hugging Face. The words that come out are checked against the single-machine reference, and they match **bit for bit**. Every intermediate activation is already identical across Apple and NVIDIA GPUs (12/12 random tasks, see [results/](results/)), so the hand-off between devices changes nothing. Splits tested so far: two Apple GPU instances, and two software GPUs over real WebRTC; a phone + PC split is the next test.
 
@@ -101,14 +101,14 @@ Because honest runs are bit-identical everywhere, two providers that disagree pr
 
 ## Add your GPU
 
-Open the [demo](https://OWNER.github.io/samebits/) and click **Run on my GPU**. When it's done, click **Add my GPU to the results**. That opens a pre-filled issue. A GPU that *doesn't* match is the most interesting result of all: please report it.
+Open the [demo](https://CyberWael.github.io/samebits/) and click **Run on my GPU**. When it's done, click **Add my GPU to the results**. That opens a pre-filled issue. A GPU that *doesn't* match is the most interesting result of all: please report it.
 
 Still untested: AMD, Intel, Mali, PowerVR, and Apple A-series in Safari. Firefox and Safari in general.
 
 ## Run it locally
 
 ```sh
-git clone https://github.com/OWNER/samebits && cd samebits
+git clone https://github.com/CyberWael/samebits && cd samebits
 python3 -m http.server 8000        # then open http://localhost:8000
 ```
 

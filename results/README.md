@@ -29,4 +29,4 @@ SmolLM2 135M: Merkle roots over every intermediate vector of every layer of ever
 
 ## Split across devices (together.html)
 
-Tested on 2 Apple GPU instances (two browser apps, same Mac, via a shared store) and on 2 SwiftShader browsers over real WebRTC. A split across *different* vendors (e.g. phone + PC) follows from the identical per-layer activations above but has not been run yet. Fingerprint check: "What is the capital of France?" on SmolLM2, 40 tokens, gives `aed048c669748e3d` on SwiftShader alone, split over two SwiftShader browsers, and in the JS reference.
+Tested on 2 Apple GPU instances (two browser apps, same Mac, via a shared store) and on 2 SwiftShader browsers over real WebRTC. A split across *different* vendors (e.g. phone + PC) follows from the identical per-layer activations above but has not been run yet. Fingerprint check: "What is the capital of France?" on SmolLM2, 40 tokens, gives `aed048c669748e3d` on SwiftShader alone, split over two SwiftShader browsers, in the JS reference, and on an Apple GPU (Mac, Chrome, via examples/hello.html on the published site).

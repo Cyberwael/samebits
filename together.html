@@ -31,6 +31,7 @@ button:focus-visible,.btn:focus-visible{outline:3px solid var(--ok);outline-offs
 #qr img,#qr svg{width:156px;height:156px;image-rendering:pixelated}
 .room .lbl{font-size:12px;color:var(--soft);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
 .link{font-size:14px;overflow-wrap:anywhere}
+.ask{display:grid;gap:4px;margin-top:12px}.ask input{font:16px system-ui,sans-serif;padding:10px 12px;border-radius:10px;border:2px solid var(--line);background:var(--bg);color:var(--ink);width:100%}
 .devices{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px;margin-top:18px}
 .dev{border:2px solid var(--line);border-radius:14px;padding:12px 14px;position:relative}
 .dev .sw{display:inline-block;width:12px;height:12px;border-radius:3px;margin-right:6px;vertical-align:-1px}
@@ -48,7 +49,7 @@ button:focus-visible,.btn:focus-visible{outline:3px solid var(--ok);outline-offs
 .verdict.ok{color:var(--ok)}.verdict.bad{color:var(--bad)}
 .grid{display:flex;flex-wrap:wrap;gap:4px;margin:12px 0 2px}
 .grid i{width:16px;height:16px;border-radius:4px;background:var(--empty)}
-.grid i.ok{background:var(--ok)}.grid i.bad{background:var(--bad)}
+.grid i.ok{background:var(--ok)}.grid i.fp{background:var(--c0)}.grid i.bad{background:var(--bad)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:8px 20px;margin-top:12px;font-size:14px}
 .stats b{display:block;font-size:12px;color:var(--soft);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
 .note{font-size:14px;color:var(--soft);max-width:72ch}
@@ -72,6 +73,7 @@ footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-
   <div>
     <div class="lbl" id="roomlbl">Join from another device</div>
     <div class="link mono" id="link">starting…</div>
+    <label class="ask" id="askrow"><span class="lbl">Prompt</span><input id="ask" maxlength="240" value="Write a short story about a digital creature living inside a Linux kernel."></label>
     <div class="controls">
       <button id="copy" class="alt" disabled>Copy link</button>
       <button id="go" disabled>Run the model</button>
@@ -114,6 +116,7 @@ footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-
 <script type="module">
 import { loadModel, detok, hashF32 } from './src/engine.js';
 import { GpuEngine } from './src/gpu.js';
+import { Tokenizer } from './src/tokenizer.js';
 const MODELS = { smol: { dir: './models/smollm2-135m', cache: 'samebits-smollm2-135m-v1.bin', name: 'SmolLM2 135M', mb: 145 }, qwen: { dir: './models/qwen2.5-0.5b', cache: 'samebits-qwen2.5-0.5b-v1.bin', name: 'Qwen2.5 0.5B', mb: 676 } };
 const MKEY = MODELS[new URLSearchParams(location.search).get('model')] ? new URLSearchParams(location.search).get('model') : 'smol', MOD = MODELS[MKEY];
 const MODEL_DIR = MOD.dir, CACHE_NAME = MOD.cache, MAXPOS = 128;
@@ -199,6 +202,7 @@ async function ensureEngine(say, st) {
 }
 function argmax(a) { let b = 0; for (let i = 1; i < a.length; i++) if (a[i] > a[b]) b = i; return b; }
 const xBytes = () => meta.cfg.n_embd * 4;
+const NGEN = 40; let TOKZ = null;
 
 // ---------- start ----------
 (async () => {
@@ -262,9 +266,15 @@ async function runHost() {
     if (m.t !== 'ready') throw new Error('device ' + (i + 1) + ': ' + (m.err || 'not ready'));
     $('dst-' + i).textContent = `layers ${stages[i].l0 + 1}–${stages[i].l1}: ready` + (+m.dl ? ` (downloaded ${(+m.dl / 1e6).toFixed(0)} MB)` : ' (from cache)');
   }
+  const DEFAULT = $('ask').defaultValue, asked = $('ask').value.trim() || DEFAULT, custom = asked !== DEFAULT;
+  let P = meta.prompt;
+  if (custom) { if (!TOKZ) { setStatus('loading the tokenizer…'); const mg = await fetch(MODEL_DIR + '/merges.json').then((r) => r.json()); TOKZ = new Tokenizer(meta.vocab, mg.merges, mg.pre); } P = TOKZ.chat(asked); if (P.length > MAXPOS - NGEN) throw new Error('the prompt is too long for this demo'); }
+  $('prompt').textContent = JSON.stringify(asked);
+  const N = custom ? NGEN : NTOK;
   setStatus('Running…'); $('text').textContent = ''; $('verdict').textContent = ''; $('verdict').className = 'verdict'; $('plain').textContent = '';
-  $('grid').innerHTML = Array.from({ length: NTOK }, (_, i) => `<i id="g${i}"></i>`).join('');
-  const P = meta.prompt, steps = P.length + NTOK - 1, toks = [], gpuMs = new Array(k).fill(0); let tok = 0, same = 0, netMs = 0, tGen = 0;
+  $('grid').innerHTML = Array.from({ length: N }, (_, i) => `<i id="g${i}"></i>`).join('');
+  for (let i = 1; i < k; i++) team[i].conn.send({ t: 'start', run, n: N, prompt: asked });
+  const steps = P.length + N - 1, hashes = [], toks = [], gpuMs = new Array(k).fill(0); let tok = 0, same = 0, netMs = 0, tGen = 0;
   for (let s = 0; s < steps; s++) {
     const input = s < P.length ? P[s] : tok, needOut = s >= P.length - 1;
     if (s === P.length - 1) tGen = performance.now();
@@ -284,16 +294,19 @@ async function runHost() {
     if (!needOut) continue;
     if (!r || !Number.isInteger(r.tok) || typeof r.hash !== 'string') throw new Error('the last device sent a malformed result');
     const g = toks.length; tok = r.tok; toks.push(tok);
-    const ok = REF.greedy && REF.greedy.hashes[g] === r.hash && REF.greedy.tokens[g] === tok; same += ok ? 1 : 0;
-    $('g' + g).className = ok ? 'ok' : 'bad'; $('text').textContent = detok(meta.vocab, toks);
+    hashes.push(r.hash);
+    const ok = custom ? null : REF.greedy && REF.greedy.hashes[g] === r.hash && REF.greedy.tokens[g] === tok; same += ok ? 1 : 0;
+    $('g' + g).className = ok === null ? 'fp' : ok ? 'ok' : 'bad'; $('text').textContent = detok(meta.vocab, toks);
     for (let i = 1; i < k; i++) team[i].conn.send({ t: 'tok', run, toks, g, ok });
-    if (g === NTOK - 1) break;
+    if (g === N - 1 || (custom && tok === meta.cfg.eos)) break;
   }
   flash({ l0: -1, l1: -1 });
   const dt = (performance.now() - tGen) / 1000, all = same === toks.length;
-  $('verdict').textContent = all ? `${same} / ${toks.length} words bit-identical to a single machine` + (k > 1 ? `, with the model split across ${k} devices.` : '.') : `${toks.length - same} of ${toks.length} words differ from the reference.`;
-  $('verdict').className = 'verdict ' + (all ? 'ok' : 'bad');
-  $('plain').textContent = all ? (k > 1 ? `In plain words: your ${k} devices, each doing part of the thinking, produced exactly the numbers one computer would, down to the last digit.` : 'In plain words: your device produced exactly the numbers of the reference computer. Now open the link on a second device and run again: the work will be split between them, and the result will still be exact.') : 'In plain words: some numbers differ from the reference. That should not happen; please report your GPU and browser.';
+  const fp = [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(hashes.join(','))))].slice(0, 8).map((b) => b.toString(16).padStart(2, '0')).join('');
+  if (custom) { $('verdict').textContent = `Fingerprint of this answer: ${fp}`; $('verdict').className = 'verdict ok'; $('plain').textContent = `Your own prompt has no stored reference, so this page gives the answer a fingerprint, made from the exact numbers behind every word. Ask the same prompt on any other device, alone or split across several, and you will get the same fingerprint: ${fp}.`; }
+  else $('verdict').textContent = all ? `${same} / ${toks.length} words bit-identical to a single machine` + (k > 1 ? `, with the model split across ${k} devices.` : '.') : `${toks.length - same} of ${toks.length} words differ from the reference.`;
+  if (!custom) $('verdict').className = 'verdict ' + (all ? 'ok' : 'bad');
+  if (!custom) $('plain').textContent = all ? (k > 1 ? `In plain words: your ${k} devices, each doing part of the thinking, produced exactly the numbers one computer would, down to the last digit.` : 'In plain words: your device produced exactly the numbers of the reference computer. Now open the link on a second device and run again: the work will be split between them, and the result will still be exact.') : 'In plain words: some numbers differ from the reference. That should not happen; please report your GPU and browser.';
   $('stats').innerHTML = [['Speed', (toks.length / dt).toFixed(1) + ' words/s'], ['Devices', k], ['Network per word', k > 1 ? (netMs / steps).toFixed(0) + ' ms' : '—'], ...team.map((d, i) => [`GPU time, device ${i + 1}`, gpuMs[i].toFixed(0) + ' ms'])].map(([a, b]) => `<div><b>${a}</b>${b}</div>`).join('');
   window.__together.result = { k, same, n: toks.length, tps: +(toks.length / dt).toFixed(2), netMs: Math.round(netMs / steps), gpus: team.map((d) => d.gpu), text: detok(meta.vocab, toks) };
   for (let i = 1; i < k; i++) team[i].conn.send({ t: 'done', run, verdict: $('verdict').textContent, plain: $('plain').textContent, ok: all });
@@ -302,7 +315,7 @@ async function runHost() {
 
 // ---------- joiner: runs its slice when asked ----------
 function join() {
-  $('roomlbl').textContent = 'Joined a room'; $('link').textContent = 'Connecting to the first device…'; $('go').hidden = true; $('copy').hidden = true; $('qr').textContent = '✓';
+  $('roomlbl').textContent = 'Joined a room'; $('link').textContent = 'Connecting to the first device…'; $('go').hidden = true; $('copy').hidden = true; $('qr').textContent = '✓'; $('askrow').hidden = true;
   peer = new Peer(undefined, { debug: 1 });
   peer.on('error', (e) => { setStatus('Connection error: ' + e.type); tlog('peer error ' + e.type); });
   let wake = null; const keepAwake = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} };
@@ -329,7 +342,8 @@ function join() {
           if (!myStage.last) conn.send({ t: 'r', run: curRun, s: m.s, x: y.buffer, ms });
           else if (m.need) conn.send({ t: 'r', run: curRun, s: m.s, tok: argmax(y), hash: (await hashF32(y)).slice(0, 16), ms });
           else conn.send({ t: 'r', run: curRun, s: m.s, ms });
-        } else if (m.t === 'tok') { $('text').textContent = detok(meta.vocab, m.toks); const c = $('g' + (m.g | 0)); if (c) c.className = m.ok ? 'ok' : 'bad'; }
+        } else if (m.t === 'start') { $('grid').innerHTML = Array.from({ length: Math.min(64, m.n | 0) }, (_, i) => `<i id="g${i}"></i>`).join(''); $('prompt').textContent = JSON.stringify(String(m.prompt || '').slice(0, 300)); $('text').textContent = '';
+        } else if (m.t === 'tok') { $('text').textContent = detok(meta.vocab, m.toks); const c = $('g' + (m.g | 0)); if (c) c.className = m.ok === null ? 'fp' : m.ok ? 'ok' : 'bad'; }
         else if (m.t === 'done') { flash({ l0: -1, l1: -1 }); $('verdict').textContent = String(m.verdict); $('plain').textContent = String(m.plain || ''); $('verdict').className = 'verdict ' + (m.ok ? 'ok' : 'bad'); setStatus('Done.'); window.__together.joinDone = m; }
       } catch (e) { tlog('join fail ' + e.stack); setStatus('Failed: ' + e.message); conn.send({ t: 'err', run: curRun, err: String(e.message) }); }
     }

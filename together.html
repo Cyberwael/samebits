@@ -100,7 +100,7 @@ footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-
 
 <section>
   <h2>Why this is surprising</h2>
-  <p class="note">Floating-point math depends on the order of operations, and every GPU and driver picks its own. Run the same model on two different GPUs and the numbers usually drift apart after a few layers; split it across two machines and you normally get a third, different answer. samebits fixes the arithmetic itself (no fused multiply-add, fixed reduction trees, its own <span class="mono">exp</span> and square roots), so a layer computed on an iPhone gives exactly the same 32-bit floats as on an RTX card. That makes the hand-off between devices invisible: the split result equals the single-machine result, and anyone can check it.</p>
+  <p class="note">Floating-point math depends on the order of operations, and every GPU and driver picks its own. Run the same model on two different GPUs and the numbers usually drift apart after a few layers; split it across two machines and you normally get a third, different answer. samebits fixes the arithmetic itself (no fused multiply-add, fixed reduction trees, its own <span class="mono">exp</span> and square roots), so a layer computed on an Apple GPU gives exactly the same 32-bit floats as on an RTX card (checked on every intermediate activation). That makes the hand-off between devices invisible: the split result equals the single-machine result, and anyone can check it.</p>
   <h2>Try the rest</h2>
   <div class="cta">
     <a href="./index.html"><b>Same bits on your GPU</b><span>Run Qwen2.5 0.5B and compare every probability with the reference.</span></a>
@@ -321,7 +321,8 @@ function join() {
   let wake = null; const keepAwake = async () => { try { wake = await navigator.wakeLock?.request('screen'); } catch {} };
   peer.on('open', () => {
     const conn = peer.connect(ROOM, { reliable: true });
-    conn.on('open', () => { conn.send({ t: 'hello', gpu: gpuInfo }); keepAwake(); $('link').textContent = 'Connected. Keep this screen on; the first device starts the run.'; setStatus('Connected. Waiting for the first device to press Run.'); tlog('connected'); });
+    const slow = setTimeout(() => { if (!conn.open) setStatus('Still connecting… If this lasts, your network probably blocks direct device-to-device connections (WebRTC): try another Wi-Fi or a phone hotspot, or turn off a VPN or firewall.'); }, 15000);
+    conn.on('open', () => { clearTimeout(slow); conn.send({ t: 'hello', gpu: gpuInfo }); keepAwake(); $('link').textContent = 'Connected. Keep this screen on; the first device starts the run.'; setStatus('Connected. Waiting for the first device to press Run.'); tlog('connected'); });
     let q = Promise.resolve(), curRun = -1; // handle messages one at a time, in order
     conn.on('data', (m) => { q = q.then(() => handle(m)).catch(() => {}); });
     async function handle(m) {

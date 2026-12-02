@@ -111,8 +111,8 @@ footer{font-size:14px;color:var(--soft);border-top:1px solid var(--line);margin-
 <footer>samebits, Apache-2.0. Models: SmolLM2 135M Instruct (Hugging Face) and Qwen2.5 0.5B Instruct (Qwen team), both Apache-2.0, downloaded directly from Hugging Face. Devices talk directly to each other (WebRTC); the public PeerJS server only helps them find each other. Nothing else is uploaded.</footer>
 </div>
 
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
-<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js" integrity="sha384-nlUQ8ZqCbvStErob+biJNzSgltf6urV3VGqhfIfzhmg9RXmpeRm76ELw0pYnKlTR" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js" integrity="sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k" crossorigin="anonymous"></script>
 <script type="module">
 import { loadModel, detok, hashF32 } from './src/engine.js';
 import { GpuEngine } from './src/gpu.js';

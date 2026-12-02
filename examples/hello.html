@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>samebits: hello</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:680px;margin:40px auto;padding:0 16px}input,button{font:inherit;padding:8px 12px}input{width:70%}pre{white-space:pre-wrap;background:#eef3ef;padding:12px;border-radius:8px}</style>
+</head>
+<body>
+<h1>samebits in 10 lines</h1>
+<p>A language model on your GPU, in this tab. The fingerprint of an answer is the same on every GPU.</p>
+<p><input id="q" value="What is the capital of France?"> <button id="go">Ask</button></p>
+<pre id="out">Loading the model (145 MB the first time)…</pre>
+<p id="fp"></p>
+<script type="module">
+import { load } from '../src/samebits.js';
+const out = document.getElementById('out'), fp = document.getElementById('fp');
+const ai = await load({ model: 'smol', onProgress: (p) => { if (p.loaded) out.textContent = `Downloading: ${(p.loaded / 1e6).toFixed(0)} MB`; } });
+out.textContent = `Ready on ${ai.gpu}.`;
+document.getElementById('go').onclick = async () => {
+  const r = await ai.generate(document.getElementById('q').value, { onToken: (t) => { out.textContent = t; } });
+  fp.textContent = 'Fingerprint: ' + r.fingerprint; window.__hello = r;
+};
+</script>
+</body>
+</html>

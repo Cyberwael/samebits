@@ -34,6 +34,21 @@ Type your own prompt and the page gives the answer a **fingerprint** (SHA-256 of
 
 Normally, splitting a model across different hardware gives you a third, slightly different answer. Here the hand-off is invisible, and anyone can check it.
 
+## Use it in your app
+
+No server, no install, no build step. One ES module:
+
+```html
+<script type="module">
+  import { load } from './src/samebits.js';
+  const ai = await load({ model: 'smol' });            // or 'qwen'; weights stream from Hugging Face, cached on the device
+  const { text, fingerprint } = await ai.generate('What is the capital of France?');
+  console.log(text, fingerprint);                      // fingerprint: aed048c669748e3d, on every GPU
+</script>
+```
+
+Full example: [examples/hello.html](examples/hello.html). The fingerprint is a SHA-256 over the exact logits behind every word, so two users can prove they got the same answer from the same model without sending the answer.
+
 ## Why this matters
 
 Run the same model on two machines today and you get two slightly different answers. Floating-point math depends on operation order, and every GPU, driver and shader compiler picks its own. The differences are tiny, but they compound. In our tests, native llama.cpp on ARM and x86 gave different greedy text after a few hundred characters, and different sampled text from the fifth word.
